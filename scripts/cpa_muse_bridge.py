@@ -24,14 +24,27 @@ import uvicorn
 UPSTREAM_URL = os.getenv(
     "MUSE_UPSTREAM_URL", "https://opencode.ai/zen/go/v1/responses"
 )
-UPSTREAM_API_KEY = os.getenv(
-    "MUSE_UPSTREAM_API_KEY",
-    "REDACTED_ROTATE_ME",
-)
+# Never embed credentials: the previous default shipped a live key in git.
+# Set MUSE_UPSTREAM_API_KEY (or OPENCODE_API_KEY) in the environment.
+UPSTREAM_API_KEY = (
+    os.getenv("MUSE_UPSTREAM_API_KEY") or os.getenv("OPENCODE_API_KEY") or ""
+).strip()
 UPSTREAM_SESSION = os.getenv("MUSE_UPSTREAM_SESSION", "cpa-opencode-session")
 UPSTREAM_USER_AGENT = os.getenv("MUSE_UPSTREAM_USER_AGENT", "curl/7.81.0")
 
 app = FastAPI(title="CPA Muse Spark Protocol Bridge")
+
+
+def _require_upstream_key() -> str:
+    if not UPSTREAM_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "MUSE_UPSTREAM_API_KEY (or OPENCODE_API_KEY) is not configured; "
+                "refusing to call the upstream gateway"
+            ),
+        )
+    return UPSTREAM_API_KEY
 
 
 @app.get("/health")
@@ -65,8 +78,10 @@ def _build_upstream_headers(
     custom_auth: Optional[str] = None,
 ) -> Dict[str, str]:
     auth = UPSTREAM_API_KEY
-    if custom_auth and custom_auth.startswith("Bearer sk-"):
+    if not auth and custom_auth and custom_auth.startswith("Bearer "):
         auth = custom_auth.split("Bearer ", 1)[1].strip()
+    if not auth:
+        _require_upstream_key()
 
     return {
         "Authorization": f"Bearer {auth}",
