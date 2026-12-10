@@ -1,11 +1,56 @@
 import os
 from typing import Dict
+from uuid import uuid4
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from loguru import logger
 
 from aiminer.core.settings import detect_llm_provider, provider_api_key
+
+# Providers that accept the OpenAI-style `reasoning_effort` request field.
+REASONING_EFFORT_PROVIDERS = frozenset(
+    {"openai", "opencode-go", "opencode", "openrouter"}
+)
+
+# The OpenCode Go gateway rejects requests without a routing session id.
+OPENCODE_SESSION_PROVIDERS = frozenset({"opencode-go", "opencode"})
+
+_OPENCODE_SESSION_FALLBACK: str | None = None
+
+
+def opencode_session_id() -> str:
+    """Return the OpenCode Go routing session id for this process."""
+    global _OPENCODE_SESSION_FALLBACK
+    configured = (os.getenv("OPENCODE_SESSION_ID") or "").strip()
+    if configured:
+        return configured
+    if _OPENCODE_SESSION_FALLBACK is None:
+        _OPENCODE_SESSION_FALLBACK = f"aiminer-{uuid4().hex}"
+    return _OPENCODE_SESSION_FALLBACK
+
+
+def provider_default_headers(provider: str) -> Dict[str, str]:
+    """Return extra HTTP headers required by a provider gateway."""
+    if provider in OPENCODE_SESSION_PROVIDERS:
+        return {"x-opencode-session": opencode_session_id()}
+    return {}
+
+
+def _reasoning_effort_payload(
+    provider: str, reasoning_effort: str | None
+) -> Dict[str, str] | None:
+    """Map a configured reasoning effort onto a request field, if any."""
+    effort = (reasoning_effort or "").strip().lower()
+    if not effort or effort in {"off", "none", "disabled"}:
+        return None
+    if provider not in REASONING_EFFORT_PROVIDERS:
+        logger.debug(
+            f"Ignoring reasoning_effort={effort!r} for provider "
+            f"{provider!r}: provider does not accept it."
+        )
+        return None
+    return {"reasoning_effort": effort}
 
 
 def _normalize_mimo_model(model_name: str | None) -> str:
@@ -173,6 +218,18 @@ def get_llm(
 
     logger.info(f"Using LLM Provider: {provider}, Model: {model_name}")
 
+    request_kwargs: Dict[str, object] = {}
+    headers = provider_default_headers(provider)
+    if headers:
+        request_kwargs["default_headers"] = headers
+    extra_body = _reasoning_effort_payload(provider, reasoning_effort)
+    if extra_body:
+        request_kwargs["extra_body"] = extra_body
+        logger.info(
+            f"LLM reasoning_effort={extra_body['reasoning_effort']} "
+            f"for provider {provider}"
+        )
+
     return ChatOpenAI(
         model=model_name,
         temperature=temperature,
@@ -180,4 +237,5 @@ def get_llm(
         base_url=resolved_base_url,
         max_retries=3,
         request_timeout=180,
+        **request_kwargs,
     )

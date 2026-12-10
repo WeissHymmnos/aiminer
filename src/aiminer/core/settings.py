@@ -48,8 +48,13 @@ PROVIDER_API_KEY_ENV = {
     "deepseek": ("DEEPSEEK_API_KEY",),
     "mimo": ("MIMO_API_KEY", "XIAOMI_API_KEY", "XIAOMIMIMO_API_KEY"),
     "openrouter": ("OPENROUTER_API_KEY",),
-    "opencode-go": ("OPENCODE_GO_API_KEY", "OXALPHA_KEY"),
-    "opencode": ("OPENCODE_GO_API_KEY", "OPENCODE_ZEN_API_KEY", "OXALPHA_KEY"),
+    "opencode-go": ("OPENCODE_GO_API_KEY", "OPENCODE_API_KEY", "OXALPHA_KEY"),
+    "opencode": (
+        "OPENCODE_GO_API_KEY",
+        "OPENCODE_API_KEY",
+        "OPENCODE_ZEN_API_KEY",
+        "OXALPHA_KEY",
+    ),
     "groq": ("GROQ_API_KEY",),
     "ollama": ("OLLAMA_API_KEY",),
     "vllm": ("VLLM_API_KEY",),
@@ -320,6 +325,24 @@ class AiminerSettings(BaseModel):
         return self.results_path / "reports"
 
 
+def _provider_base_url_env(provider: str | None) -> str | None:
+    """Return the provider-specific base URL from the environment.
+
+    `OPENAI_BASE_URL` is only meaningful for the `openai` provider: other
+    providers must not inherit an OpenAI-compatible gateway URL.
+    """
+    env_names: tuple[str, ...] = ()
+    if provider in {"opencode-go", "opencode"}:
+        env_names = ("OPENCODE_GO_BASE_URL", "OPENCODE_BASE_URL")
+    elif provider == "openai":
+        env_names = ("OPENAI_BASE_URL",)
+    for env_name in env_names:
+        value = _normalize_str(os.getenv(env_name))
+        if value:
+            return value
+    return None
+
+
 def provider_api_key(provider: str | None) -> str | None:
     if not provider:
         return None
@@ -377,13 +400,16 @@ def build_settings(
     overrides = dict(overrides or {})
 
     provider = (
-        _normalize_str(overrides.get("llm_provider")) or detect_llm_provider()
+        _normalize_str(overrides.get("llm_provider"))
+        or _normalize_str(os.getenv("AIMINER_LLM_PROVIDER"))
+        or detect_llm_provider()
     )
     embedding_provider = _normalize_str(overrides.get("embedding_provider"))
     data_backend = _normalize_str(overrides.get("data_backend"))
     if not data_backend:
         data_backend = (
-            _normalize_str(
+            _normalize_str(os.getenv("AIMINER_DATA_BACKEND"))
+            or _normalize_str(
                 overrides.get("evaluation_mode", overrides.get("mode"))
             )
             or "ricequant"
@@ -393,7 +419,9 @@ def build_settings(
         or _normalize_str(os.getenv("AIMINER_DATA_DIR"))
         or "data"
     )
-    explicit_market_profile = _normalize_str(overrides.get("market_profile"))
+    explicit_market_profile = _normalize_str(
+        overrides.get("market_profile")
+    ) or _normalize_str(os.getenv("AIMINER_MARKET_PROFILE"))
     market_profile = explicit_market_profile or "cn_stock"
     local_data_path = (
         _normalize_str(overrides.get("local_data_path"))
@@ -431,10 +459,11 @@ def build_settings(
         or "pandas",
         "data_backend": data_backend,
         "llm_provider": provider,
-        "llm_model": _normalize_str(overrides.get("llm_model")),
+        "llm_model": _normalize_str(overrides.get("llm_model"))
+        or _normalize_str(os.getenv("AIMINER_LLM_MODEL")),
         "llm_base_url": _normalize_str(overrides.get("llm_base_url"))
         or _normalize_str(os.getenv("LLM_BASE_URL"))
-        or _normalize_str(os.getenv("OPENAI_BASE_URL")),
+        or _normalize_str(_provider_base_url_env(provider)),
         "llm_reasoning_effort": _normalize_str(
             overrides.get("llm_reasoning_effort")
         )
