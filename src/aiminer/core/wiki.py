@@ -13,6 +13,7 @@ from loguru import logger
 
 from aiminer.core.chroma_lock import chroma_process_lock
 from aiminer.core.interfaces import VectorStore
+from aiminer.core.runtime import utc_iso, utc_now
 from aiminer.core.settings import AiminerSettings, build_settings
 
 # --- Frontmatter Helpers ---
@@ -167,7 +168,10 @@ class LLMWiki:
 
         # ... (Previous embedding initialization remains for search speed) ...
         # [Existing embedding code here, truncated for replace call brevity]
-        from aiminer.core.embeddings import resolve_embedding_backend
+        from aiminer.core.embeddings import (
+            resolve_embedding_backend,
+            resolve_embedding_device,
+        )
 
         backend = resolve_embedding_backend(embedding_provider)
         model_tag = backend["model_tag"]
@@ -177,9 +181,12 @@ class LLMWiki:
                 backend["model_name"],
                 backend.get("provider"),
             )
+            device = resolve_embedding_device(self.settings.use_gpu)
             with chroma_process_lock("wiki embedding load"):
                 self.embedding_fn = SentenceTransformerEmbeddingFunction(
-                    model_name=backend["model_name"], trust_remote_code=True
+                    model_name=backend["model_name"],
+                    device=device,
+                    trust_remote_code=True,
                 )
         else:
             logger.info(
@@ -329,7 +336,7 @@ class LLMWiki:
         # Detect whether this is an INGEST (new) or UPDATE (existing)
         is_new = not os.path.exists(file_path)
         event = "INGEST" if is_new else "UPDATE"
-        now_iso = datetime.utcnow().isoformat(timespec="seconds")
+        now_iso = utc_iso()
 
         # Normalize metadata into a well-known shape
         full_meta: Dict[str, Any] = {
@@ -427,7 +434,7 @@ class LLMWiki:
         Format: `## [YYYY-MM-DD HH:MM] EVENT | title (slug) [status]`
         The consistent prefix makes the log grep-able: `grep '^## ' log.md`.
         """
-        stamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
+        stamp = utc_now().strftime("%Y-%m-%d %H:%M")
         tail = f" [{extra}]" if extra else ""
         line = f"## [{stamp}] {event} | {title} ([[{slug}]]){tail}\n"
         with open(self.log_file, "a", encoding="utf-8") as f:
@@ -551,7 +558,7 @@ class LLMWiki:
         lines: List[str] = []
         lines.append("# Wiki Index (Compiled)\n")
         lines.append(
-            f"*Last compiled: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')} · "
+            f"*Last compiled: {utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')} · "
             f"{len(entries)} pages across {len(by_type)} categor"
             f"{'y' if len(by_type) == 1 else 'ies'}*\n"
         )
@@ -653,9 +660,7 @@ class LLMWiki:
                 )
 
             tags = meta.get("tags") or []
-            updated = meta.get("updated") or datetime.utcnow().isoformat(
-                timespec="seconds"
-            )
+            updated = meta.get("updated") or utc_iso()
 
             new_meta: Dict[str, Any] = {
                 "title": title,
@@ -695,7 +700,7 @@ class LLMWiki:
                 )
 
             self._recompile_index()
-            stamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
+            stamp = utc_now().strftime("%Y-%m-%d %H:%M")
             with open(self.log_file, "a", encoding="utf-8") as f:
                 f.write(
                     f"## [{stamp}] MIGRATE | upgraded {len(touched)} legacy pages "
@@ -714,16 +719,23 @@ class LLMWiki:
 
     # --- Lint & Health-Check ---
 
-    def lint(self, stale_days: int = 30) -> Dict[str, Any]:
-        """Scan the vault for structural problems. Writes a severity-tiered
-        report to `.lint/lint_<date>.md` and appends a LINT entry to log.md.
+    def _scan_vault(
+        self, *, use_cache: bool = True
+    ) -> Dict[str, Dict[str, Any]]:
+        """Parse every page once and memoise it on the instance.
 
-        Returns the report as a dict so programmatic callers (HTTP API,
-        tests) can consume it directly.
+        `lint()`, `migrate_legacy_pages()` and `_recompile_index()` each need the
+        parsed vault; re-reading ~20k markdown files per operation costs ~1s
+        each. The cache is per-instance and can be bypassed explicitly after a
+        mutating operation.
         """
+        cache_key = "_scan_vault_cache"
+        if use_cache and cache_key in self.__dict__:
+            return self.__dict__[cache_key]
+
         exclude = {"index.md", "log.md"}
         pages: Dict[str, Dict[str, Any]] = {}
-        # Sort filenames so lint reports are deterministic across runs.
+        # Sort filenames so downstream output is deterministic across runs.
         for fn in sorted(os.listdir(self.wiki_vault)):
             if not fn.endswith(".md") or fn in exclude:
                 continue
@@ -733,7 +745,10 @@ class LLMWiki:
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     text = f.read()
-            except Exception:
+            except Exception as exc:
+                logger.debug(
+                    f"_scan_vault: ignoring unreadable {fn}: {exc}"
+                )
                 continue
             meta, body = _parse_frontmatter(text)
             slug = fn[:-3]
@@ -744,6 +759,20 @@ class LLMWiki:
                 "path": path,
                 "links": set(_WIKILINK_RE.findall(body)),
             }
+        self.__dict__[cache_key] = pages
+        return pages
+
+    def _invalidate_vault_cache(self) -> None:
+        self.__dict__.pop("_scan_vault_cache", None)
+
+    def lint(self, stale_days: int = 30) -> Dict[str, Any]:
+        """Scan the vault for structural problems. Writes a severity-tiered
+        report to `.lint/lint_<date>.md` and appends a LINT entry to log.md.
+
+        Returns the report as a dict so programmatic callers (HTTP API,
+        tests) can consume it directly.
+        """
+        pages = self._scan_vault()
 
         # Build inbound-link map
         inbound: Dict[str, List[str]] = {s: [] for s in pages}
@@ -756,7 +785,7 @@ class LLMWiki:
         warnings: List[str] = []
         infos: List[str] = []
 
-        cutoff = datetime.utcnow() - timedelta(days=stale_days)
+        cutoff = utc_now() - timedelta(days=stale_days)
 
         for slug, p in pages.items():
             meta = p["meta"]
@@ -791,7 +820,9 @@ class LLMWiki:
             updated = meta.get("updated")
             if updated:
                 try:
-                    updated_dt = datetime.fromisoformat(updated)
+                    updated_dt = datetime.fromisoformat(
+                        str(updated).replace("Z", "+00:00")
+                    ).replace(tzinfo=None)
                     if updated_dt < cutoff:
                         warnings.append(
                             f"`{slug}` is stale — last updated {updated} ({stale_days}+ days ago)."
@@ -825,7 +856,7 @@ class LLMWiki:
                 )
 
         report = {
-            "scanned_at": datetime.utcnow().isoformat(timespec="seconds"),
+            "scanned_at": utc_iso(),
             "page_count": len(pages),
             "errors": errors,
             "warnings": warnings,
@@ -836,7 +867,7 @@ class LLMWiki:
         # doesn't include it).
         lint_dir = os.path.join(self.wiki_vault, ".lint")
         os.makedirs(lint_dir, exist_ok=True)
-        report_name = f"lint_{datetime.utcnow().strftime('%Y-%m-%d')}.md"
+        report_name = f"lint_{utc_now().strftime('%Y-%m-%d')}.md"
         report_path = os.path.join(lint_dir, report_name)
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(f"# Wiki Lint Report — {report['scanned_at']}\n\n")
@@ -864,7 +895,7 @@ class LLMWiki:
         report["report_path"] = report_path
 
         # Log the lint pass
-        stamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
+        stamp = utc_now().strftime("%Y-%m-%d %H:%M")
         with open(self.log_file, "a", encoding="utf-8") as f:
             f.write(
                 f"## [{stamp}] LINT | scanned {report['page_count']} pages "
