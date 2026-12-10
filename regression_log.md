@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 03:05 - 队列清空：成本口径开关、TUI 停止标记、UI 删除链路、CI native 前置检查
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 把剩余队列一次性清空：P0 成本口径（做成非破坏性开关）、TUI 复用 `stop_requested`、`/strategy` 历史删除的 UI 点击验收、CI native job 前置 `cargo check` |
+| 触发来源 | 用户指令「把剩余的都做了，然后优化前端并验证，之后提交」 |
+| 涉及模块 | `strategy-core`，`evaluator-rq`，`tui`，`docker-ci-packaging`，`frontend-backtest` |
+| 复现方式 | ① 因子侧与策略侧成本口径差 2 倍且无开关；② TUI 停止只显示 `Swarm stopped.`；③ `/strategy` 的 ✕ 删除按钮从未在 UI 点击过（此前页面 9001 节点导致快照超时）；④ CI native job 只有整包构建，没有快速编译检查 |
+| 修改摘要 | ① `RiceQuantEval` 新增 `cost_basis` 参数与 `AIMINER_COST_BASIS`（`round_trip` 默认 / `per_side` ×2，非法值告警回退），`_resolve_cost_basis()` 返回 `(basis, multiplier)`，impact model 用 `cost_bps * multiplier` 建；`README`/`.env.example` 说明；② TUI 在 `stop_requested` 时打印 "Swarm stopped by operator (results up to the stop point are kept)"；③ CI `backend-native` job 增加 `cargo check --locked` 快速门禁；④ 前端删除链路改为在 CDP 自动化里点 ✕ 并在 `confirm()` 弹窗上确认 |
+| 验证命令 | `PYTHONPATH=src pytest tests/unit/test_strategy_golden_sample.py -q`（新增 cost-basis 用例）<br>`cargo check --locked`（polars_plugins）<br>TUI headless `run_test()`<br>`/strategy`：用 API 造 1 条 disposable 记录（`strategy_cb98ebaf4908`）→ 浏览器点 ✕ → 校验 DB 行数与审计日志<br>全量 `pytest -m "not external and not native"`；`ruff`；`npm run build && npm test` |
+| 验证结果 | cost-basis：`per_side` 下 `impact_model.cost_bps=20`（10bps×2），同一翻转拖累 `0.0010`，恰为 `round_trip` 的 2 倍（新增断言）；TUI headless 启动正常；`cargo check --locked` 通过；**UI 删除链路**：DB 行数 `3561 → 3560`（回到基线）、测试行 `strategy_cb98ebaf4908` 消失、审计日志出现 **1 条** `strategy.delete`、其余 3560 条历史未受影响、`/api/strategy/history` 顶部恢复为原有记录；全量 `3595 passed, 7 skipped`；ruff 干净 |
+| 剩余风险 | ① `AIMINER_COST_BASIS` 只作用于因子侧（策略侧永远按每边），若将来修改 `StrategyBacktester` 需同步更新文档与 golden sample；② UI 删除依赖浏览器 `confirm()`，在无头自动化里需要显式处理弹窗（本次用 CDP `handle_dialog` 验证） |
+| 下一步 | 无（队列已清空）；后续可选：CodeMirror 替代 Monaco、`results/` 归档执行、git 历史瘦身 |
+
 ### 2026-12-11 02:40 - 剩余项收尾 + 前端性能优化（Monaco 延迟加载 / 长列表窗口化）
 
 | 字段 | 内容 |
