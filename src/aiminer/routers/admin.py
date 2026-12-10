@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from loguru import logger
 
 from aiminer.routers.common import *
 
@@ -130,8 +132,10 @@ def v1_catalog(
                         if q_lower not in hay:
                             continue
                     items.append(rec)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"v1_catalog: ignoring non-fatal failure: {exc}"
+            )
     return {"items": items, "count": len(items)}
 
 
@@ -147,13 +151,17 @@ def v1_catalog_detail(catalog_id: str) -> Dict[str, Any]:
                 ).fetchone()
                 if row:
                     return json.loads(row[0])
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"v1_catalog_detail: ignoring non-fatal failure: {exc}"
+            )
     raise HTTPException(status_code=404, detail="unknown catalog id")
 
 
 @admin_router.post("/api/v1/promote")
-def v1_promote(body: Dict[str, Any]) -> Dict[str, Any]:
+def v1_promote(
+    body: Dict[str, Any], actor: Actor = Depends(_require_actor)
+) -> Dict[str, Any]:
     from datetime import timezone
     import uuid
 
@@ -166,13 +174,18 @@ def v1_promote(body: Dict[str, Any]) -> Dict[str, Any]:
             status_code=400, detail="direction must be to_pool|to_library"
         )
     rec = v1_catalog_detail(cid)
+    _audit(actor, "catalog.promote", cid, {"direction": direction})
     failures: List[str] = []
     details: Dict[str, Any] = {}
     if rec.get("universe") == "local_panel":
         failures.append("thin_panel")
         details["thin_panel"] = "local_panel is a smoke panel"
     ic_val = (rec.get("metrics") or {}).get("ic")
-    if ic_val is None or abs(float(ic_val)) < 0.02:
+    try:
+        ic = float(ic_val)
+    except (TypeError, ValueError, OverflowError):
+        ic = float("nan")
+    if not math.isfinite(ic) or abs(ic) < 0.02:
         failures.append("weak_ic")
         details["weak_ic"] = f"ic={ic_val}"
     gates = {
@@ -239,8 +252,10 @@ def v1_review_queue() -> Dict[str, Any]:
                             "created_at": row["created_at"],
                         }
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"v1_review_queue: ignoring non-fatal failure: {exc}"
+            )
     return {"items": items}
 
 
@@ -273,7 +288,9 @@ def v1_review_gates(promotion_id: str) -> Dict[str, Any]:
 
 @admin_router.post("/api/v1/review/{promotion_id}/approve")
 def v1_review_approve(
-    promotion_id: str, body: Optional[Dict[str, Any]] = None
+    promotion_id: str,
+    body: Optional[Dict[str, Any]] = None,
+    actor: Actor = Depends(_require_actor),
 ) -> Dict[str, Any]:
     if (body or {}).get("override"):
         raise HTTPException(
@@ -288,12 +305,15 @@ def v1_review_approve(
                 (promotion_id,),
             ).fetchone()
             if row:
+                _audit(actor, "catalog.approve", promotion_id)
                 try:
                     gates = json.loads(row["gate_json"] or "{}")
                 except Exception:
                     gates = {}
+                if not isinstance(gates, dict):
+                    gates = {}
                 failures = gates.get("failures") or []
-                if failures or not gates.get("passed", True):
+                if failures or gates.get("passed") is not True:
                     return {
                         "ok": False,
                         "promotion_id": promotion_id,
@@ -315,7 +335,10 @@ def v1_review_approve(
 
 
 @admin_router.post("/api/v1/review/{promotion_id}/reject")
-def v1_review_reject(promotion_id: str) -> Dict[str, Any]:
+def v1_review_reject(
+    promotion_id: str, actor: Actor = Depends(_require_actor)
+) -> Dict[str, Any]:
+    _audit(actor, "catalog.reject", promotion_id)
     db_path = _finaince_platform_db()
     if db_path.is_file():
         with sqlite3.connect(str(db_path), timeout=10.0) as conn:
@@ -369,8 +392,10 @@ def v1_trace(limit: int = 50) -> Dict[str, Any]:
                             "hypothesis": row["hypothesis"],
                         }
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"v1_trace: ignoring non-fatal failure: {exc}"
+            )
     return {"items": items, "count": len(items)}
 
 
@@ -407,8 +432,10 @@ def v1_jobs() -> Dict[str, Any]:
                             "updated_at": row["updated_at"],
                         }
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"v1_jobs: ignoring non-fatal failure: {exc}"
+            )
     return {"items": items, "count": len(items)}
 
 
