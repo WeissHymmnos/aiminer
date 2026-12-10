@@ -16,4 +16,9 @@ serde = { version = "1.0", features = ["derive"] }
 nom = "7.1"
 hashbrown = "0.14"
 rayon = "1.10"
+# ethnum 1.5.2 fails to compile on rustc >= 1.8x ("cannot transmute between
+# types of different sizes" in ethnum::error). It is a transitive dependency of
+# polars-arrow; pin the fixed release so `cargo build` keeps working on modern
+# toolchains (see Cargo.lock).
+ethnum = "1.5.3"
 

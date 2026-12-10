@@ -38,7 +38,9 @@ cleanup() {
   log "收到退出信号, 关闭子进程..."
   for pid in "${PIDS[@]}"; do
     if kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
+      # 先结束该进程派生的子进程(swarm worker 等), 再结束它本身.
+      pkill -TERM -P "$pid" 2>/dev/null || true
+      kill -TERM "$pid" 2>/dev/null || true
     fi
   done
   # 给 uvicorn/FastAPI shutdown hook 足够时间清理活跃 Swarm 子进程.
@@ -54,6 +56,7 @@ cleanup() {
     sleep 1
   done
   for pid in "${PIDS[@]}"; do
+    pkill -KILL -P "$pid" 2>/dev/null || true
     kill -9 "$pid" 2>/dev/null || true
   done
   ok "已退出"
@@ -92,19 +95,38 @@ fi
 log "启动后端 (port ${BACKEND_PORT})..."
 cd "$REPO_ROOT"
 
-# 优先用 conda 环境的 python; 否则降级到当前环境
-PY_CMD="python"
-if command -v conda >/dev/null 2>&1 && conda env list | grep -qE "^${CONDA_ENV}\s"; then
-  PY_CMD="conda run --live-stream -n ${CONDA_ENV} python"
-  ok "使用 conda 环境: ${CONDA_ENV}"
+# 直接解析解释器路径, 不用 `conda run`: 后者不会把 SIGTERM 转发给子进程,
+# 脚本退出后 uvicorn(及它派生的 swarm 子进程) 会变成孤儿继续占用端口。
+resolve_python() {
+  if command -v conda >/dev/null 2>&1; then
+    local base candidate
+    base="$(conda info --base 2>/dev/null || true)"
+    if [[ -n "$base" ]]; then
+      candidate="${base}/envs/${CONDA_ENV}/bin/python"
+      if [[ -x "$candidate" ]]; then
+        echo "$candidate"
+        return 0
+      fi
+    fi
+  fi
+  command -v python3 || command -v python
+}
+
+PY_BIN="$(resolve_python || true)"
+if [[ -z "${PY_BIN}" ]]; then
+  err "找不到可用的 python 解释器"
+  exit 1
+fi
+if [[ "${PY_BIN}" == *"/envs/${CONDA_ENV}/bin/python" ]]; then
+  ok "使用 conda 环境: ${CONDA_ENV} (${PY_BIN})"
 else
-  warn "未找到 conda 环境 ${CONDA_ENV}, 使用当前 PATH 中的 python"
+  warn "未找到 conda 环境 ${CONDA_ENV}, 使用 ${PY_BIN}"
 fi
 
 # 同步 CORS 白名单, 让换端口后的前端不被拦
 export AIMINER_CORS_ORIGINS="${AIMINER_CORS_ORIGINS:-http://localhost:${FRONTEND_PORT},http://127.0.0.1:${FRONTEND_PORT},http://localhost:${BACKEND_PORT},http://127.0.0.1:${BACKEND_PORT}}"
 
-PYTHONPATH="${REPO_ROOT}/src:${PYTHONPATH:-}" ${PY_CMD} -m uvicorn aiminer.api:app --host 0.0.0.0 --port "${BACKEND_PORT}" \
+PYTHONPATH="${REPO_ROOT}/src:${PYTHONPATH:-}" "${PY_BIN}" -m uvicorn aiminer.api:app --host 0.0.0.0 --port "${BACKEND_PORT}" \
   >"${BACKEND_LOG}" 2>&1 &
 BACKEND_PID=$!
 PIDS+=("$BACKEND_PID")

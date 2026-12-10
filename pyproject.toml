@@ -16,11 +16,17 @@ dependencies = [
     "numpy",
     "pandas",
     "polars>=0.20.0",
+    "pyarrow>=14.0.0",
+    # Imported at module scope by persistence.py, manager.py and
+    # core/alphaeval/* (skew/kurtosis, Rank IC, significance tests).
+    "scipy",
 ]
 
 [project.optional-dependencies]
 test = [
-    "pytest>=8.0.0"
+    "pytest>=8.0.0",
+    # pyproject parsing in tests/checkbox gates on Python 3.10.
+    'tomli; python_version < "3.11"',
 ]
 swarm = [
     "langchain>=0.1.0",
@@ -44,10 +50,11 @@ rq = [
 tui = [
     "textual",
     "textual-plotext",
+    # core.manual_runner imports matplotlib at module scope for chart rendering.
+    "matplotlib",
 ]
 portfolio = [
     "cvxpy>=1.4.0",
-    "scipy",
 ]
 web = [
     "fastapi",
@@ -72,6 +79,9 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["aiminer", "aiminer.*"]
+
+[tool.setuptools.package-data]
+aiminer = ["*.tcss"]
 
 # Google Python Style Guide (pyguide): Black/Pyink at 80 columns.
 # ruff format is Black-compatible; isort section follows Google import order.
