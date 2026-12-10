@@ -1,3 +1,7 @@
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +51,18 @@ class FakeEvaluator:
 
 
 class TestManualStrategyRunner(unittest.TestCase):
+    def setUp(self):
+        # The runner persists into `results/` resolved from the working
+        # directory; run inside a temp dir so tests never touch the real DB.
+        self._tmp = tempfile.TemporaryDirectory()
+        self._cwd = os.getcwd()
+        os.chdir(self._tmp.name)
+        self.addCleanup(self._restore_cwd)
+
+    def _restore_cwd(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
     @patch(
         "aiminer.core.manual_runner.validate_expression",
         return_value=(True, "ok"),
@@ -86,3 +102,12 @@ class TestManualStrategyRunner(unittest.TestCase):
         self.assertEqual(payload["run_type"], "strategy_backtest")
         self.assertIn("metrics", payload)
         self.assertIn("daily_returns", payload)
+        # Persisted into the isolated workspace, never the repository DB.
+        local_db = Path("results") / "alpha_miner.db"
+        self.assertTrue(local_db.exists())
+        with sqlite3.connect(local_db) as conn:
+            stored = conn.execute(
+                "select count(*) from strategy_backtests where strategy_id = ?",
+                (payload["strategy_id"],),
+            ).fetchone()[0]
+        self.assertEqual(stored, 1)

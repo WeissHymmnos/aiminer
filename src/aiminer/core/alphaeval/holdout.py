@@ -147,7 +147,7 @@ def segment_stats(
             rets.mean() / (rets.std() + 1e-8) * np.sqrt(TRADING_DAYS_PER_YEAR)
         )
         cum = (1 + rets).cumprod()
-        max_dd = float((cum / cum.cummax() - 1).min())
+        max_dd = float((cum / cum.cummax().clip(lower=1.0) - 1).min())
 
     stats: Dict[str, Any] = {
         "ic": round(float(ic.mean()), 4),
@@ -170,7 +170,9 @@ def segment_stats(
                 * np.sqrt(TRADING_DAYS_PER_YEAR)
             )
             g_cum = (1 + gross_rets).cumprod()
-            stats["gross_max_dd"] = float((g_cum / g_cum.cummax() - 1).min())
+            stats["gross_max_dd"] = float(
+                (g_cum / g_cum.cummax().clip(lower=1.0) - 1).min()
+            )
         else:
             stats["gross_sharpe"] = None
             stats["gross_max_dd"] = None

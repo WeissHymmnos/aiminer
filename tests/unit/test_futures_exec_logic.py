@@ -285,3 +285,24 @@ def test_metrics_use_252_day_convention_on_the_net_series():
     again = metrics_from_net_returns(net)
     assert again == metrics
     assert "sharpe" in metrics and "annualized_return" in metrics
+
+
+def test_transaction_costs_include_book_opened_on_first_row():
+    dates = pd.date_range("2024-01-01", periods=2)
+    positions = pd.DataFrame({"A": [1.0, 1.0]}, index=dates)
+    net, costs, turnover = apply_transaction_costs(
+        pd.Series(0.0, index=dates),
+        positions,
+        commission_bps=10.0,
+        slippage_bps=0.0,
+    )
+
+    assert turnover.tolist() == [1.0, 0.0]
+    assert costs.tolist() == [0.001, 0.0]
+    assert net.tolist() == [-0.001, 0.0]
+
+
+def test_drawdown_includes_loss_from_initial_equity():
+    result = metrics_from_net_returns(pd.Series([-0.1, 0.0]))
+
+    assert result["max_drawdown"] == pytest.approx(-0.1)

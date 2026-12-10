@@ -45,8 +45,10 @@ def register_ts_rank(expr, window_size):
                 kwargs={"window_size": int(window_size)},
                 is_elementwise=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"register_ts_rank: ignoring non-fatal failure: {exc}"
+            )
     return expr.rolling_map(
         lambda win: (win <= win[-1]).sum() / len(win),
         window_size=int(window_size),
@@ -63,8 +65,10 @@ def register_ts_argmax(expr, window_size):
                 kwargs={"window_size": int(window_size)},
                 is_elementwise=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"register_ts_argmax: ignoring non-fatal failure: {exc}"
+            )
     return expr.rolling_map(
         lambda win: float(win.arg_max()) if win.arg_max() is not None else None,
         window_size=int(window_size),
@@ -81,8 +85,10 @@ def register_ts_argmin(expr, window_size):
                 kwargs={"window_size": int(window_size)},
                 is_elementwise=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"register_ts_argmin: ignoring non-fatal failure: {exc}"
+            )
     return expr.rolling_map(
         lambda win: float(win.arg_min()) if win.arg_min() is not None else None,
         window_size=int(window_size),
@@ -631,8 +637,10 @@ class PolarsEngine:
                 rust_compiled = lib.compile_alpha(expr_str)
                 if not rust_compiled.startswith("Error:"):
                     compiled = rust_compiled
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    f"_eager_eval: ignoring non-fatal failure: {exc}"
+                )
         if not compiled:
             compiled = _python_compile_alpha(expr_str)
 

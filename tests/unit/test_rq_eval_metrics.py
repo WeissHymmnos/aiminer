@@ -1,6 +1,32 @@
 import pandas as pd
+import pytest
 
 from aiminer.core.alphaeval.rq_eval import RiceQuantEval
+
+
+def test_pnl_charges_opening_trade_and_counts_initial_drawdown():
+    evaluator = RiceQuantEval(
+        factor_expressions=["$close"],
+        test_start_date="2024-01-01",
+        test_end_date="2024-01-03",
+        cost_bps=10.0,
+        skip_auth=True,
+    )
+    dates = pd.date_range("2024-01-01", periods=2)
+    index = pd.MultiIndex.from_product(
+        [dates, ["A"]], names=["datetime", "instrument"]
+    )
+    data = pd.DataFrame(
+        {"factor": [1.0, 1.0], "label": [-0.1, 0.0]}, index=index
+    )
+
+    net = evaluator.calculate_pnl(data)
+
+    assert evaluator.turnover_series.iloc[0] == pytest.approx(0.5)
+    assert evaluator.total_cost_drag == pytest.approx(0.0005)
+    assert evaluator.effective_cost_bps == pytest.approx(10.0)
+    assert evaluator.gross_max_dd == pytest.approx(-0.1)
+    assert evaluator.max_dd == pytest.approx(net.iloc[0])
 
 
 def test_daily_rank_ic_uses_cross_sectional_spearman_rank():

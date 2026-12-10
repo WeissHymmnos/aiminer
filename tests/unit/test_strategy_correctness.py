@@ -1,13 +1,130 @@
 import sqlite3
 
 import pandas as pd
+import pytest
 
 from aiminer.core import manual_runner
 from aiminer.core.strategy import (
+    StrategyBacktester,
+    StrategyConfig,
     _normalize_positions,
     _rebalance_mask,
     persist_strategy_result,
 )
+
+
+def _threshold_backtest(signal, **overrides):
+    config = {
+        "strategy_mode": "time_series",
+        "direction": "long_flat",
+        "selection_rule": "threshold",
+        "long_threshold": 0.7,
+        "exit_threshold": 0.3,
+        "max_weight_per_position": 1.0,
+        "commission_bps": 0.0,
+        "slippage_bps": 0.0,
+        **overrides,
+    }
+    signal = pd.DataFrame(
+        {"A": signal}, index=pd.date_range("2024-01-01", periods=len(signal))
+    )
+    return StrategyBacktester(StrategyConfig(**config)).run(
+        signal, signal * 0.0
+    )
+
+
+def test_strategy_charges_initial_trade_and_drawdown_from_initial_cash():
+    result = _threshold_backtest([0.8, 0.8], commission_bps=10.0)
+
+    assert result["raw_returns"].tolist() == [-0.001, 0.0]
+    assert result["metrics"]["cost_drag"] == pytest.approx(0.001)
+    assert result["metrics"]["max_drawdown"] == pytest.approx(-0.001)
+    assert result["period_metrics"]["yearly"]["2024"][
+        "max_drawdown"
+    ] == pytest.approx(-0.001)
+
+
+@pytest.mark.parametrize("direction", ["long_flat", "long_only"])
+def test_long_threshold_strategy_holds_until_exit_threshold(direction):
+    result = _threshold_backtest([0.8, 0.5, 0.2], direction=direction)
+
+    assert result["raw_positions"]["A"].tolist() == [1.0, 1.0, 0.0]
+
+
+def test_missing_time_series_signal_does_not_create_short_position():
+    result = _threshold_backtest(
+        [float("nan"), 0.8, float("nan"), 0.2],
+        direction="long_short",
+        short_threshold=0.3,
+        max_positions=1,
+    )
+
+    assert result["raw_positions"]["A"].tolist() == [0.0, 1.0, 1.0, -1.0]
+
+
+def test_minimum_holding_period_preserves_position_limit_and_full_days():
+    dates = pd.date_range("2024-01-01", periods=4)
+    signal = pd.DataFrame(
+        {"A": [1.0, 0.0, 0.0, 0.0], "B": [0.0, 1.0, 1.0, 1.0]},
+        index=dates,
+    )
+    config = StrategyConfig(
+        strategy_mode="cross_sectional",
+        direction="long_only",
+        selection_rule="top_n",
+        top_n=1,
+        max_positions=1,
+        min_holding_days=3,
+        max_weight_per_position=1.0,
+    )
+
+    result = StrategyBacktester(config).run(signal, signal * 0.0)
+
+    assert result["raw_positions"]["A"].tolist() == [1.0, 1.0, 1.0, 0.0]
+    assert result["raw_positions"]["B"].tolist() == [0.0, 0.0, 0.0, 1.0]
+    assert result["metrics"]["average_holding_period"] == 3.0
+
+
+def test_reweighting_does_not_restart_minimum_holding_clock():
+    dates = pd.date_range("2024-01-01", periods=4)
+    desired = pd.DataFrame(
+        {"A": [0.5, 0.5, 0.25, 0.0], "B": [0.0, 0.0, 0.75, 0.75]},
+        index=dates,
+    )
+    config = StrategyConfig(
+        strategy_mode="cross_sectional",
+        direction="long_only",
+        selection_rule="top_n",
+        top_n=1,
+        min_holding_days=2,
+        max_weight_per_position=0.5,
+    )
+    positions, stats = StrategyBacktester(
+        config
+    )._apply_rebalance_and_constraints(desired)
+
+    assert positions["A"].iloc[-1] == 0.0
+    assert stats["holding_lengths"] == [3]
+
+
+def test_non_rebalance_days_preserve_capped_weights():
+    dates = pd.date_range("2024-01-01", periods=3)
+    desired = pd.DataFrame({"A": [0.25] * 3, "B": [0.75] * 3}, index=dates)
+    config = StrategyConfig(
+        strategy_mode="cross_sectional",
+        direction="long_only",
+        selection_rule="top_n",
+        top_n=2,
+        rebalance_freq="weekly",
+        max_weight_per_position=0.5,
+    )
+
+    positions, _ = StrategyBacktester(
+        config
+    )._apply_rebalance_and_constraints(desired)
+
+    assert positions["A"].tolist() == [0.25, 0.25, 0.25]
+    assert positions["B"].tolist() == [0.5, 0.5, 0.5]
 
 
 class _FakeStrategyEvaluator:

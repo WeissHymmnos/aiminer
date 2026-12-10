@@ -1,5 +1,4 @@
 import argparse
-from datetime import datetime
 import json
 import os
 import subprocess
@@ -9,22 +8,22 @@ from loguru import logger
 
 from aiminer.app_workflow.graph import build_workflow
 from aiminer.core.constants import MISSING_IC_SENTINEL
-from aiminer.core.settings import AiminerSettings, build_settings
+from aiminer.core.logging_setup import configure_logging
+from aiminer.core.runtime import utc_iso, utc_now
+from aiminer.core.settings import (
+    SUPPORTED_LLM_PROVIDERS,
+    SUPPORTED_LLM_REASONING_EFFORTS,
+    AiminerSettings,
+    build_settings,
+)
 
 
 def setup_logging(
     verbose: bool = False, settings: AiminerSettings | None = None
 ):
+    """Attach file/stderr sinks; level comes from AIMINER_LOG_LEVEL."""
     settings = settings or build_settings()
-    settings.logs_path.mkdir(parents=True, exist_ok=True)
-    logger.add(
-        str(settings.logs_path / "aiminer_{time}.log"),
-        rotation="10 MB",
-        retention="10 days",
-        level="DEBUG",
-    )
-    if verbose:
-        logger.add(sys.stderr, level="DEBUG")
+    configure_logging(settings, stderr=bool(verbose))
 
 
 def save_results(
@@ -42,7 +41,7 @@ def save_results(
     )
 
     result_entry = {
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": utc_iso(),
         "iteration": final_state.get("iteration"),
         "max_iterations": final_state.get("max_iterations"),
         "hypothesis_name": final_state.get("hypothesis_name"),
@@ -161,21 +160,7 @@ def main(args=None):
     parser.add_argument(
         "--llm-provider",
         type=str,
-        choices=[
-            "kimi",
-            "qwen",
-            "claude",
-            "glm",
-            "openai",
-            "deepseek",
-            "mimo",
-            "openrouter",
-            "groq",
-            "ollama",
-            "vllm",
-            "lmstudio",
-            "codex",
-        ],
+        choices=list(SUPPORTED_LLM_PROVIDERS),
         help="LLM provider",
     )
     parser.add_argument("--llm-model", type=str, help="Specific LLM model name")
@@ -185,26 +170,19 @@ def main(args=None):
     parser.add_argument(
         "--llm-reasoning-effort",
         type=str,
-        choices=["low", "medium", "high", "xhigh"],
-        help="Codex reasoning effort",
+        choices=list(SUPPORTED_LLM_REASONING_EFFORTS),
+        help="Reasoning effort for providers that support it",
     )
     parser.add_argument(
         "--embedding-provider",
         type=str,
         choices=[
             "local",
-            "kimi",
-            "qwen",
-            "claude",
-            "glm",
-            "openai",
-            "deepseek",
-            "mimo",
-            "openrouter",
-            "groq",
-            "ollama",
-            "vllm",
-            "lmstudio",
+            *(
+                provider
+                for provider in SUPPORTED_LLM_PROVIDERS
+                if provider != "codex"
+            ),
         ],
         help="Embedding provider for RAG",
     )
@@ -390,7 +368,7 @@ def main(args=None):
                 )
                 factor_id = final_state.get(
                     "hypothesis_name",
-                    f"factor_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                    f"factor_{utc_now().strftime('%Y%m%d_%H%M%S')}",
                 )
                 report_data = {
                     "id": factor_id,

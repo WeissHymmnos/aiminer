@@ -23,7 +23,7 @@ def _coerce_returns_series(returns: Any) -> pd.Series:
     if isinstance(returns, pd.Series):
         series = returns.copy(deep=False)
     elif isinstance(returns, dict):
-        series = pd.Series(returns, dtype=float)
+        series = pd.Series(returns)
     elif returns is None:
         return pd.Series(dtype=float)
     else:
@@ -38,7 +38,7 @@ def _coerce_returns_series(returns: Any) -> pd.Series:
     if not isinstance(series.index, pd.DatetimeIndex):
         series.index = pd.to_datetime(series.index, errors="coerce")
     series = pd.to_numeric(series, errors="coerce")
-    valid_mask = series.index.notna() & series.notna()
+    valid_mask = series.index.notna() & np.isfinite(series)
     if not valid_mask.any():
         return pd.Series(dtype=float)
     return series[valid_mask].sort_index()
@@ -48,9 +48,9 @@ def _factor_return_series(factor: dict[str, Any]) -> pd.Series:
     cached = factor.get("_normalized_return_series")
     if isinstance(cached, pd.Series):
         return cached
-    series = _coerce_returns_series(
-        factor.get("strategy_daily_returns") or factor.get("returns")
-    )
+    series = _coerce_returns_series(factor.get("strategy_daily_returns"))
+    if series.empty:
+        series = _coerce_returns_series(factor.get("returns"))
     factor["_normalized_return_series"] = series
     return series
 
@@ -137,7 +137,8 @@ def factor_score(
     factor: dict[str, Any], key: str, default: float = 0.0
 ) -> float:
     try:
-        return float(factor.get(key, default) or default)
+        value = float(factor.get(key, default))
+        return value if np.isfinite(value) else default
     except (TypeError, ValueError):
         return default
 
@@ -153,7 +154,7 @@ def cull_alpha_pool(
             continue
         if _is_simulated_factor(res):
             continue
-        perf = float(res.get("perf_metric", 0.0) or 0.0)
+        perf = factor_score(res, "perf_metric")
         if perf > threshold:
             valid_factors.append(res)
         elif perf < -threshold:
@@ -174,8 +175,8 @@ def dedupe_alpha_pool_by_returns(
     ordered = sorted(
         alpha_pool,
         key=lambda item: (
-            float(item.get("selection_score", float("-inf")) or float("-inf")),
-            float(item.get("perf_metric", 0.0) or 0.0),
+            factor_score(item, "selection_score", float("-inf")),
+            factor_score(item, "perf_metric"),
         ),
         reverse=True,
     )

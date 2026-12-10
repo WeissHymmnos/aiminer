@@ -323,3 +323,22 @@ def test_tick_data_nat_timestamps_rejected():
     )
     with pytest.raises(DataContractError, match="invalid timestamps"):
         DataContractValidator.validate_tick_data(bad_ticks, strict=True)
+
+
+def test_detect_missing_dates_ignores_unparseable_entries():
+    from aiminer.core.data_contract import DataContractValidator
+
+    dates = pd.Series(
+        ["2024-01-01", "2024-01-02", "2024-01-09", "not-a-date"]
+    )
+    gaps = DataContractValidator.detect_missing_dates(dates)
+
+    assert len(gaps) == 1
+    assert gaps[0]["gap_days"] == 7
+
+
+def test_detect_missing_dates_handles_timezone_aware_index():
+    from aiminer.core.data_contract import DataContractValidator
+
+    dates = pd.date_range("2024-01-01", periods=3, tz="Asia/Shanghai")
+    assert DataContractValidator.detect_missing_dates(dates) == []

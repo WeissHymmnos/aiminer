@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
 import sqlite3
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 import uuid
 
 from loguru import logger
@@ -20,6 +21,17 @@ from aiminer.core.agent_checkpoint import (
 from aiminer.core.alphaeval.multiple_testing import deflated_sharpe_ratio
 from aiminer.core.strategy import ensure_strategy_table
 from aiminer.pool_io import persist_alpha_pool_rows
+
+
+@contextlib.contextmanager
+def _connect_db(db_path: str | Path) -> Iterator[sqlite3.Connection]:
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        conn.execute("PRAGMA busy_timeout=30000")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _serialize_returns(returns: Any) -> dict[str, Any]:
@@ -55,7 +67,7 @@ def init_portfolio_db(
     if results_path is not None:
         Path(results_path).mkdir(parents=True, exist_ok=True)
     db_file = str(db_path)
-    with sqlite3.connect(db_file) as conn:
+    with _connect_db(db_file) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         cursor = conn.cursor()
         cursor.execute(

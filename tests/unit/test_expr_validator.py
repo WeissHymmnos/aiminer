@@ -21,6 +21,8 @@ VALID = [
     "~($close == $open)",
     "Pow($close, 2) + $close ** 0.5",
     "Rank(  Delta( $close ,\n 5 ) )",
+    "Ref($close, 0)",
+    "Delta($close, n=5)",
 ]
 
 INVALID = [
@@ -47,6 +49,13 @@ INVALID = [
     ("'a' * 1000000000", "string literals"),
     ("Mean($close, 5", "Syntax error"),
     ("Mean($, 5)", "Stray '$'"),
+    ("Ref($close, -1)", "future offsets"),
+    ("Delta($close, n=-1)", "future offsets"),
+    ("Ref($close, 1 - 2)", "constant integer"),
+    ("Mean($close, $volume)", "data-dependent"),
+    ("Cov($close, $volume, n=$close)", "data-dependent"),
+    ("Ref($close, 0.5)", "constant integer"),
+    ("Ref($close, True)", "constant integer"),
 ]
 
 
@@ -101,3 +110,32 @@ def test_polars_engine_rejects_attribute_escape():
     engine = PolarsEngine(pl.DataFrame({"close": [1.0, 2.0]}))
     with pytest.raises(ExpressionValidationError):
         engine.evaluate("$close.__class__")
+
+
+@pytest.mark.parametrize("expr", ["Ref($close, -1)", "Delta($close, -1)"])
+def test_engines_reject_future_offsets(expr):
+    import pandas as pd
+
+    evaluator = RiceQuantEval.__new__(RiceQuantEval)
+    evaluator.engine = "pandas"
+    evaluator.raw_data = pd.DataFrame(
+        {"close": [10.0, 20.0]},
+        index=pd.MultiIndex.from_product(
+            [pd.date_range("2024-01-01", periods=2), ["A"]],
+            names=["datetime", "instrument"],
+        ),
+    )
+    evaluator.factor_expressions = [expr]
+    with pytest.raises(RuntimeError, match="future offsets"):
+        evaluator.compute_factors()
+
+    ok, message = RiceQuantEval.dry_run(expr)
+    assert not ok
+    assert "future offsets" in message
+
+    pl = pytest.importorskip("polars")
+    from aiminer.core.alphaeval.polars_engine import PolarsEngine
+
+    engine = PolarsEngine(pl.DataFrame({"close": [10.0, 20.0]}))
+    with pytest.raises(ExpressionValidationError, match="future offsets"):
+        engine.evaluate(expr)

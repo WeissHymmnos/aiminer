@@ -957,9 +957,12 @@ class RiceQuantEval:
 
                 # Stack back to multi-index
                 try:
-                    res_series = res_matrix.stack(dropna=False)
-                except (TypeError, ValueError):
-                    res_series = res_matrix.stack()
+                    res_series = res_matrix.stack(future_stack=True)
+                except TypeError:
+                    try:
+                        res_series = res_matrix.stack(dropna=False)
+                    except (TypeError, ValueError):
+                        res_series = res_matrix.stack()
                 factor_matrices.append(res_series)
 
             except Exception as e:
@@ -1245,8 +1248,12 @@ class RiceQuantEval:
 
         # Daily turnover = sum(|w_t - w_{t-1}|) / 2
         if len(weights_df) > 0:
-            turnover_series = weights_df.diff().abs().sum(axis=1) / 2.0
-            turnover_series.iloc[0] = 0.0
+            turnover_series = (
+                weights_df.sub(weights_df.shift(1).fillna(0.0))
+                .abs()
+                .sum(axis=1)
+                / 2.0
+            )
         else:
             turnover_series = pd.Series(dtype=float, index=weights_df.index)
 
@@ -1280,7 +1287,7 @@ class RiceQuantEval:
                 * np.sqrt(TRADING_DAYS_PER_YEAR)
             )
             gross_cum = (1 + gross_daily_ret).cumprod()
-            g_dd = (gross_cum / gross_cum.cummax() - 1).min()
+            g_dd = (gross_cum / gross_cum.cummax().clip(lower=1.0) - 1).min()
             self.gross_max_dd = 0.0 if np.isnan(g_dd) else float(g_dd)
 
             net_std = net_daily_ret.std()
@@ -1289,7 +1296,7 @@ class RiceQuantEval:
                 * np.sqrt(TRADING_DAYS_PER_YEAR)
             )
             net_cum = (1 + net_daily_ret).cumprod()
-            n_dd = (net_cum / net_cum.cummax() - 1).min()
+            n_dd = (net_cum / net_cum.cummax().clip(lower=1.0) - 1).min()
             self.max_dd = 0.0 if np.isnan(n_dd) else float(n_dd)
         else:
             self.gross_sharpe = 0.0
