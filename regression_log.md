@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 03:45 - 清理 pre-src 布局遗留的根目录字节码 + 防回归
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 清掉仓库根目录 `agents/`、`core/`、`schemas/`、`workflow/` 四个遗留目录，并把它们纳入 ignore |
+| 触发来源 | 收尾审计 `git status --ignored` 时发现：这四个目录只含 `__pycache__/*.pyc`（如 `core/frontmatter.pyc`、`workflow/graph.pyc`），对应模块早已迁到 `src/aiminer/`，属重构遗留 |
+| 涉及模块 | 仓库卫生，`.gitignore` |
+| 复现方式 | `for d in agents core schemas workflow; do find $d -type f; done` → 全部是 `.pyc`；`git check-ignore agents core schemas workflow` 无匹配（只因 `**/__pycache__/` 规则才没被 git 显示），删目录后若有同名源码会被误提交 |
+| 修改摘要 | ① `rm -rf agents core schemas workflow`（仅删除编译缓存，无源码）；② `.gitignore` 增加 `/agents/`、`/core/`、`/schemas/`、`/workflow/` 并注释说明是 pre-`src/` 布局遗留，防止今后在这些路径误建文件被提交 |
+| 验证命令 | `find` 确认目录内容仅 `.pyc` → 删除 → `ls -d` 确认消失<br>验证 ignore：`mkdir -p agents core schemas workflow && touch agents/x.pyc && git status --short`（应为空）<br>`pytest tests/unit/test_package_layout.py tests/unit/test_ci_integrity.py -q`；全量 `pytest -m "not external and not native"`；`ruff` |
+| 验证结果 | 目录删除后无源码受影响；重建这些目录并放文件时 `git status` 保持干净（ignore 生效）；`test_package_layout.py + test_ci_integrity.py` 31 passed；全量 `3596 passed, 7 skipped`；ruff 干净；工作树仅剩 `.gitignore` 一处改动 |
+| 剩余风险 | 若将来确实要在仓库根建同名目录（非 `src/` 布局），需要同步调整这些 ignore 规则 |
+| 下一步 | 无 |
+
 ### 2026-12-11 03:35 - 仓库瘦身：.git 11GB → 40MB（对象打包垃圾回收）
 
 | 字段 | 内容 |
