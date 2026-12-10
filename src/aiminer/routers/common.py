@@ -44,7 +44,8 @@ from pydantic import (
 )
 
 from aiminer.core import manual_runner  # noqa: F401  (import-for-side-effect)
-from aiminer.core.runtime import new_run_id
+from aiminer.core.logging_setup import resolve_log_level
+from aiminer.core.runtime import new_run_id, utc_now
 from aiminer.core.settings import (
     SUPPORTED_DATA_BACKENDS,
     SUPPORTED_EVALUATION_MODES,
@@ -130,7 +131,7 @@ def _safe_segment(value: str) -> str:
 
 
 def _now_iso() -> str:
-    return datetime.utcnow().isoformat(timespec="seconds")
+    return utc_now().isoformat(timespec="seconds")
 
 
 def _json_dumps(payload: Dict[str, Any]) -> str:
@@ -554,8 +555,10 @@ def _resolve_active_pid(
         try:
             if run_state.process.is_alive():
                 return run_state.pid
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"_resolve_active_pid: ignoring non-fatal failure: {exc}"
+            )
 
     pid = manifest.get("process_pid")
     create_time = _safe_float(manifest.get("process_create_time"))
@@ -584,7 +587,7 @@ def _is_stale_starting_run(manifest: Dict[str, Any], is_active: bool) -> bool:
     )
     if not started:
         return False
-    now = datetime.now(started.tzinfo) if started.tzinfo else datetime.utcnow()
+    now = datetime.now(started.tzinfo) if started.tzinfo else utc_now()
     return (now - started).total_seconds() >= STALE_STARTING_SECONDS
 
 
@@ -595,6 +598,12 @@ def _normalized_run_status(manifest: Dict[str, Any], is_active: bool) -> str:
     if status == "stopped" and is_active:
         return "stopping"
     if status == "stopping" and not is_active:
+        return "stopped"
+    if (
+        manifest.get("stop_requested")
+        and status in ACTIVE_RUN_STATUSES
+        and not is_active
+    ):
         return "stopped"
     if (
         status in ACTIVE_RUN_STATUSES
@@ -912,13 +921,13 @@ def _stop_process_tree(pid: Optional[int]) -> None:
     for child in children:
         try:
             child.wait(timeout=3)
-        except psutil.Error:
-            continue
         except psutil.TimeoutExpired:
             try:
                 child.kill()
             except psutil.Error:
                 pass
+        except psutil.Error:
+            continue
     try:
         parent.terminate()
         parent.wait(timeout=3)
@@ -962,6 +971,66 @@ def _queue_put(queue: Any, payload: Any, *, required: bool = False) -> None:
         logger.warning(f"[swarm] queue put failed: {exc}")
 
 
+# Statuses that must never be overwritten by a late/queued "running" record.
+_STICKY_RUN_STATUSES = {"stopping"} | FINAL_RUN_STATUSES
+
+
+def _coerce_status_for_stop(
+    manifest: Dict[str, Any], incoming: str
+) -> Optional[str]:
+    """Return the status to record, or None to ignore this record entirely."""
+    current = str(manifest.get("status") or "")
+    if current in _STICKY_RUN_STATUSES and incoming not in _STICKY_RUN_STATUSES:
+        return None
+    if not manifest.get("stop_requested"):
+        return incoming
+    if incoming in {"running", "starting"}:
+        return None
+    if incoming == "completed":
+        # The operator stopped this run: a worker that unwinds cleanly after
+        # its pool was killed did not complete anything.
+        return "stopped"
+    return incoming
+
+
+def _apply_status_record(
+    run_id: str, record: Dict[str, Any]
+) -> Optional[str]:
+    """Persist a status record without resurrecting a stopping/finished run.
+
+    Worker queues are drained asynchronously, so the child's "started/running"
+    record can arrive *after* the operator pressed Stop. Writing it verbatim
+    used to reset `stopping` to `running`, after which `_wait_run_process`
+    classified the killed run as `completed` - the "Stop does nothing" bug.
+    """
+    raw = str(record.get("status") or "")
+    if not raw:
+        return None
+    manifest = _load_json(_manifest_path(run_id)) or {}
+    effective = _coerce_status_for_stop(manifest, raw)
+    if effective is None:
+        logger.info(
+            f"[swarm] ignoring '{raw}' status for {run_id}; "
+            f"current status is '{manifest.get('status')}'"
+            + (" (stop requested)" if manifest.get("stop_requested") else "")
+        )
+        return None
+    if effective != raw:
+        logger.info(
+            f"[swarm] recording '{effective}' instead of '{raw}' for {run_id}; "
+            "stop was requested"
+        )
+    _write_run_manifest(
+        run_id,
+        {
+            "status": effective,
+            "ended_at": record.get("ended_at"),
+            "failure_reason": record.get("failure_reason"),
+        },
+    )
+    return effective
+
+
 def _listen_run_queue(run_id: str, queue: Any) -> None:
     log_path = _log_path(run_id)
     idle_polls = 0
@@ -987,14 +1056,12 @@ def _listen_run_queue(run_id: str, queue: Any) -> None:
         if record is None:
             break
         record.setdefault("run_id", run_id)
-        _append_jsonl(log_path, record)
         if record.get("type") == "status":
-            patch = {
-                "status": record.get("status"),
-                "ended_at": record.get("ended_at"),
-                "failure_reason": record.get("failure_reason"),
-            }
-            _write_run_manifest(run_id, patch)
+            effective = _apply_status_record(run_id, record)
+            if effective is None:
+                continue
+            if effective != record.get("status"):
+                record = {**record, "status": effective, "event": effective}
         elif record.get("type") == "summary":
             _write_run_manifest(
                 run_id,
@@ -1007,6 +1074,7 @@ def _listen_run_queue(run_id: str, queue: Any) -> None:
                     }
                 },
             )
+        _append_jsonl(log_path, record)
         _emit_event(record)
 
 
@@ -1023,7 +1091,7 @@ def _swarm_process_target(
                 "run_id": run_id,
                 "level": level,
                 "message": message,
-                "timestamp": datetime.utcnow().strftime("%H:%M:%S"),
+                "timestamp": utc_now().strftime("%H:%M:%S"),
                 "role": role,
                 "agent_id": agent_id,
             },
@@ -1040,7 +1108,7 @@ def _swarm_process_target(
         )
 
     logger.remove()
-    logger.add(sink, level="INFO")
+    logger.add(sink, level=resolve_log_level("INFO"))
     _queue_put(
         queue,
         {
@@ -1056,6 +1124,7 @@ def _swarm_process_target(
         manager = PortfolioManager(
             roles=config["roles"],
             run_id=run_id,
+            swarm_executor=config.get("swarm_executor"),
             max_iterations=config["iterations"],
             evaluation_mode=config["mode"],
             data_backend=config["data_backend"],
@@ -1105,7 +1174,7 @@ def _swarm_process_target(
                 "run_id": run_id,
                 "level": "ERROR",
                 "message": f"Swarm failure: {exc}",
-                "timestamp": datetime.utcnow().strftime("%H:%M:%S"),
+                "timestamp": utc_now().strftime("%H:%M:%S"),
                 "role": "System",
             },
         )
@@ -1116,7 +1185,7 @@ def _swarm_process_target(
                 "run_id": run_id,
                 "level": "ERROR",
                 "message": traceback.format_exc(),
-                "timestamp": datetime.utcnow().strftime("%H:%M:%S"),
+                "timestamp": utc_now().strftime("%H:%M:%S"),
                 "role": "System",
             },
         )
@@ -1145,7 +1214,7 @@ def _wait_run_process(
     status = manifest.get("status")
     if manifest and status not in FINAL_RUN_STATUSES:
         ended_at = _now_iso()
-        if status == "stopping":
+        if status == "stopping" or manifest.get("stop_requested"):
             next_status = "stopped"
             failure_reason = manifest.get("failure_reason")
         elif exit_code == 0:
@@ -1195,8 +1264,10 @@ def _wait_run_process(
         )
     try:
         _queue_put(queue, None, required=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            f"_wait_run_process: ignoring non-fatal failure: {exc}"
+        )
     _cleanup_run(run_id)
 
 
@@ -1438,11 +1509,45 @@ def _row_to_strategy_detail(row: sqlite3.Row) -> Dict[str, Any]:
     return payload
 
 
+_WIKI_CACHE: Dict[str, Any] = {"signature": None, "pages": {}, "graph": None}
+_WIKI_CACHE_LOCK = threading.Lock()
+
+
+def _wiki_vault_signature(root: Path) -> Optional[tuple]:
+    """Cheap fingerprint of the vault (names + sizes + mtimes).
+
+    Parsing ~20k markdown pages costs ~1s; a single `scandir` costs ~20ms, so
+    the API caches parsed pages and invalidates on any content/size change.
+    """
+    try:
+        entries = []
+        with os.scandir(root) as it:
+            for entry in it:
+                if not entry.name.endswith(".md"):
+                    continue
+                if entry.name in {"index.md", "log.md"}:
+                    continue
+                stat = entry.stat()
+                entries.append((entry.name, stat.st_size, stat.st_mtime_ns))
+    except OSError as exc:
+        logger.debug(f"_wiki_vault_signature: ignoring non-fatal failure: {exc}")
+        return None
+    entries.sort()
+    return (len(entries), hash(tuple(entries)))
+
+
 def _load_wiki_pages() -> Dict[str, Dict[str, Any]]:
     pages: Dict[str, Dict[str, Any]] = {}
     root = WIKI_DIR
     if not root.exists():
         return pages
+
+    signature = _wiki_vault_signature(root)
+    if signature is not None:
+        with _WIKI_CACHE_LOCK:
+            if _WIKI_CACHE["signature"] == signature:
+                return _WIKI_CACHE["pages"]
+
     exclude = {"index.md", "log.md"}
     for path in root.glob("*.md"):
         if path.name in exclude:
@@ -1462,11 +1567,21 @@ def _load_wiki_pages() -> Dict[str, Dict[str, Any]]:
             "related": related,
             "wikilinks": sorted(set(WIKILINK_RE.findall(body))),
         }
+
+    if signature is not None:
+        with _WIKI_CACHE_LOCK:
+            _WIKI_CACHE["signature"] = signature
+            _WIKI_CACHE["pages"] = pages
+            _WIKI_CACHE["graph"] = None
     return pages
 
 
 def _build_wiki_graph() -> Dict[str, Any]:
     pages = _load_wiki_pages()
+    with _WIKI_CACHE_LOCK:
+        cached_graph = _WIKI_CACHE.get("graph")
+        if cached_graph is not None and _WIKI_CACHE["signature"] is not None:
+            return cached_graph
     degree_map: Dict[str, int] = {slug: 0 for slug in pages}
     edges_seen = set()
     edges: List[Dict[str, str]] = []
@@ -1493,7 +1608,7 @@ def _build_wiki_graph() -> Dict[str, Any]:
                 )
                 degree_map[slug] += 1
                 degree_map[target] += 1
-    return {
+    graph_payload = {
         "nodes": [
             {
                 "id": slug,
@@ -1509,6 +1624,11 @@ def _build_wiki_graph() -> Dict[str, Any]:
         ],
         "edges": edges,
     }
+    with _WIKI_CACHE_LOCK:
+        if _WIKI_CACHE["signature"] is not None:
+            _WIKI_CACHE["graph"] = graph_payload
+    return graph_payload
+    return graph_payload
 
 
 _EVALUATION_MODE_ALIASES = {
@@ -1524,6 +1644,13 @@ _DATA_BACKEND_ALIASES = {
     "local_parquet": "local",
 }
 _ENGINE_ALIASES = {"pd": "pandas", "pl": "polars"}
+_SWARM_EXECUTOR_ALIASES = {
+    "processes": "process",
+    "multiprocess": "process",
+    "multi-process": "process",
+    "threads": "thread",
+    "threaded": "thread",
+}
 _MARKET_MODE_ALIASES = {
     "single_market": "single",
     "multi": "batch",
@@ -1677,6 +1804,21 @@ class RuntimeRequestModel(BaseModel):
         ]
         return profiles
 
+    @field_validator("swarm_executor", mode="before", check_fields=False)
+    @classmethod
+    def _validate_swarm_executor(cls, value: Any) -> Optional[str]:
+        executor = _normalize_text(value)
+        if executor is None:
+            return None
+        return str(
+            _normalize_choice(
+                executor,
+                field_name="swarm_executor",
+                allowed=("process", "thread"),
+                aliases=_SWARM_EXECUTOR_ALIASES,
+            )
+        )
+
     @field_validator("local_data_layout", mode="before", check_fields=False)
     @classmethod
     def _validate_local_data_layout(cls, value: Any) -> str:
@@ -1688,6 +1830,14 @@ class RuntimeRequestModel(BaseModel):
                 aliases=_LOCAL_DATA_LAYOUT_ALIASES,
             )
         )
+
+    @field_validator(
+        "llm_model", "llm_base_url", mode="before", check_fields=False
+    )
+    @classmethod
+    def _normalize_llm_text(cls, value: Any) -> Optional[str]:
+        """Blank model/base URL means "use the provider default"."""
+        return _normalize_text(value)
 
     @field_validator("llm_provider", mode="before", check_fields=False)
     @classmethod
@@ -1772,10 +1922,19 @@ class SwarmConfig(RuntimeRequestModel):
         validation_alias=AliasChoices("engine", "evaluation_engine"),
     )
     roles: List[str]
+    swarm_executor: Optional[str] = Field(
+        default=None,
+        description=(
+            "Parallel worker backend: 'process' (default) or 'thread'. "
+            "Omitted values fall back to AIMINER_SWARM_EXECUTOR."
+        ),
+    )
     market_start: str = "2017-01-01"
     market_end: str = "2020-10-31"
-    llm_provider: str = "kimi"
-    llm_model: str = "kimi-k2-turbo-preview"
+    # Omitted values resolve from the server's settings/.env at run time;
+    # a hardcoded default here silently overrides the operator's config.
+    llm_provider: Optional[str] = None
+    llm_model: Optional[str] = None
     llm_base_url: Optional[str] = None
     llm_reasoning_effort: Optional[str] = None
     embedding_provider: Optional[str] = None
@@ -2058,8 +2217,10 @@ def _shutdown_active_swarm_runs() -> None:
                 run_state.process.join(timeout=5)
             except TypeError:
                 run_state.process.join()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    f"_shutdown_active_swarm_runs: ignoring non-fatal failure: {exc}"
+                )
         if run_state and run_state.queue:
             _queue_put(run_state.queue, None, required=True)
 

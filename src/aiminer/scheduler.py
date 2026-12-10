@@ -21,14 +21,25 @@ except ImportError:  # pragma: no cover
 CROSSOVER_ROLE = "遗传交叉"
 
 
+ROLE_LABEL_MAX_CHARS = 80
+
+
 def _normalize_role(role: str | None) -> str | None:
-    """Map leftover crossover prompts to 遗传交叉 (len>20 or starts with 'You are')."""
+    """Return a display label for a role prompt.
+
+    Crossover runs label themselves explicitly (`crossover.CROSSOVER_ROLE`), so
+    this must not guess from the prompt length: a legitimate role such as
+    "专注财报超预期与公告事件驱动的文本挖掘专家" is longer than 20 characters and
+    was previously reported as "遗传交叉", mis-attributing results.
+    """
     if not role:
         return role
     text = str(role).strip()
-    if len(text) > 20 or text.startswith("You are"):
-        return CROSSOVER_ROLE
-    return text
+    if not text:
+        return text
+    if len(text) <= ROLE_LABEL_MAX_CHARS:
+        return text
+    return text[: ROLE_LABEL_MAX_CHARS - 1].rstrip() + "…"
 
 
 def _is_local_embedding_mode(embedding_provider: str | None = None) -> bool:

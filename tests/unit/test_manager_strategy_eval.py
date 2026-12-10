@@ -1,6 +1,8 @@
 import json
 import sqlite3
 
+import pytest
+
 from aiminer.core.agent_checkpoint import persist_agent_checkpoint
 from aiminer.core.strategy import selection_score
 import aiminer.manager as manager
@@ -1038,3 +1040,61 @@ def test_evaluate_strategies_dedupes_correlated_strategy_returns(
     ]
     assert len(results) == 1
     assert results[0]["source_factor_id"] == "alpha_keep"
+
+
+def test_run_swarm_raises_when_all_agents_fail(monkeypatch, tmp_path):
+    """A run where every sub-agent errors must fail, not report completed."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager, "SummaryAgent", _DummySummaryAgent)
+    monkeypatch.setattr(
+        manager,
+        "run_agent_task",
+        lambda kwargs: {
+            "role": kwargs["role_prompt"],
+            "error": "401 INVALID_API_KEY",
+        },
+    )
+    monkeypatch.setattr(manager.concurrent.futures, "as_completed", lambda *a, **k: [])
+
+    portfolio_manager = manager.PortfolioManager(
+        roles=["role_a", "role_b"],
+        data_backend="local",
+        local_data_path=str(tmp_path),
+    )
+    with pytest.raises(manager.SwarmRunFailed) as excinfo:
+        portfolio_manager.run_swarm(parallel=False)
+
+    assert "401 INVALID_API_KEY" in str(excinfo.value)
+    assert portfolio_manager.failure_reason
+    assert len(portfolio_manager.agent_errors) == 2
+
+
+def test_run_swarm_tolerates_partial_agent_failures(monkeypatch, tmp_path):
+    """One failing agent must not fail the whole run."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager, "SummaryAgent", _DummySummaryAgent)
+
+    calls = {"n": 0}
+
+    def _fake_agent(kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"role": kwargs["role_prompt"], "error": "boom"}
+        return {
+            "role": kwargs["role_prompt"],
+            "perf_metric": 0.0,
+            "metrics": {"sharpe": 0.0},
+            "returns": {},
+        }
+
+    monkeypatch.setattr(manager, "run_agent_task", _fake_agent)
+
+    portfolio_manager = manager.PortfolioManager(
+        roles=["role_a", "role_b"],
+        data_backend="local",
+        local_data_path=str(tmp_path),
+    )
+    portfolio_manager.run_swarm(parallel=False)
+
+    assert portfolio_manager.failure_reason is None
+    assert portfolio_manager.agent_errors == ["role_a: boom"]

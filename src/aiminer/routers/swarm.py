@@ -6,6 +6,7 @@ import json
 import multiprocessing
 import os
 import queue as queue_module
+import threading
 import time
 from typing import Any, Dict, Optional
 
@@ -194,11 +195,16 @@ def stop_swarm(
         _emit_event(event)
         _cleanup_run(run_id)
         return {"status": "stopped", "run_id": run_id}
+    # Persist the operator's intent: the worker queue is drained
+    # asynchronously, so a late "running" record must not resurrect this run,
+    # and the finaliser has to report `stopped` rather than `completed`.
     _write_run_manifest(
         run_id,
         {
             "status": "stopping",
             "ended_at": None,
+            "stop_requested": True,
+            "stop_requested_at": _now_iso(),
         },
     )
     if run_state:
@@ -212,7 +218,14 @@ def stop_swarm(
     }
     _append_jsonl(_log_path(run_id), event)
     _emit_event(event)
-    _stop_process_tree(active_pid)
+    # Killing a process tree takes seconds per child (SIGTERM grace), which
+    # used to block the HTTP request long enough for clients to give up.
+    threading.Thread(
+        target=_stop_process_tree,
+        args=(active_pid,),
+        name=f"stop-{run_id}",
+        daemon=True,
+    ).start()
     return {"status": "stopping", "run_id": run_id}
 
 

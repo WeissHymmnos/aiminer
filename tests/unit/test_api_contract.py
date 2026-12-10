@@ -961,3 +961,71 @@ def test_startup_event_migrates_alpha_and_strategy_tables(
         "run_id",
         "selection_score",
     } <= strategy_columns
+
+
+def test_swarm_config_does_not_hardcode_llm_provider():
+    """Omitting the LLM fields must defer to the server's settings/.env."""
+    mod = _module()
+
+    config = mod.SwarmConfig.model_validate({"roles": ["researcher"]})
+
+    assert config.llm_provider is None
+    assert config.llm_model is None
+    assert config.llm_base_url is None
+
+
+def test_swarm_config_treats_blank_llm_fields_as_server_default():
+    mod = _module()
+
+    config = mod.SwarmConfig.model_validate(
+        {
+            "roles": ["researcher"],
+            "llm_provider": "   ",
+            "llm_model": "",
+            "embedding_provider": " ",
+        }
+    )
+
+    assert config.llm_provider is None
+    assert config.llm_model is None
+    assert config.embedding_provider is None
+
+
+def test_swarm_config_accepts_opencode_go_provider():
+    mod = _module()
+
+    config = mod.SwarmConfig.model_validate(
+        {
+            "roles": ["researcher"],
+            "llm_provider": "OpenCode-Go",
+            "llm_model": "deepseek-v4.1-flash",
+            "llm_reasoning_effort": "HIGH",
+        }
+    )
+
+    assert config.llm_provider == "opencode-go"
+    assert config.llm_reasoning_effort == "high"
+
+
+def test_swarm_config_exposes_parallel_executor_choice():
+    """The API must accept the executor knob the manager already supports."""
+    mod = _module()
+
+    assert mod.SwarmConfig.model_validate({"roles": ["r"]}).swarm_executor is None
+    for raw, expected in (
+        ("thread", "thread"),
+        ("threads", "thread"),
+        ("PROCESS", "process"),
+        ("multi-process", "process"),
+        ("  ", None),
+        (None, None),
+    ):
+        config = mod.SwarmConfig.model_validate(
+            {"roles": ["r"], "swarm_executor": raw}
+        )
+        assert config.swarm_executor == expected
+
+    with pytest.raises(ValidationError):
+        mod.SwarmConfig.model_validate(
+            {"roles": ["r"], "swarm_executor": "gpu"}
+        )
