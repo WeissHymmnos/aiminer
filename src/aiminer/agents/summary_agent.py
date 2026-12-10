@@ -63,8 +63,10 @@ class SummaryAgent:
             parsed_index = pd.to_datetime(series.index, errors="coerce")
             if not parsed_index.isna().all():
                 series.index = parsed_index
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"_coerce_returns_series: ignoring non-fatal failure: {exc}"
+            )
         return series
 
     def generate_equity_curve(self, returns: pd.Series, factor_id: str) -> str:
