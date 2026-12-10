@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
-import time
 from typing import Any, Callable
 
 from loguru import logger
@@ -25,14 +24,19 @@ class CancellationToken:
 
     def cancel(self, reason: str = "Task was cancelled") -> None:
         with self._lock:
-            if not self._is_cancelled.is_set():
-                self._reason = reason
-                self._is_cancelled.set()
-                for cb in self._callbacks:
-                    try:
-                        cb(reason)
-                    except Exception as exc:
-                        logger.warning(f"Cancellation callback failed: {exc}")
+            if self._is_cancelled.is_set():
+                return
+            self._reason = reason
+            self._is_cancelled.set()
+            callbacks = self._callbacks
+            self._callbacks = []
+        # Callbacks may register callbacks or cancel again. Never execute
+        # caller code while holding the token's non-reentrant lock.
+        for cb in callbacks:
+            try:
+                cb(reason)
+            except Exception as exc:
+                logger.warning(f"Cancellation callback failed: {exc}")
 
     def is_cancelled(self) -> bool:
         return self._is_cancelled.is_set()
@@ -47,10 +51,11 @@ class CancellationToken:
 
     def add_callback(self, cb: Callable[[str], None]) -> None:
         with self._lock:
-            if self._is_cancelled.is_set():
-                cb(self._reason)
-            else:
+            if not self._is_cancelled.is_set():
                 self._callbacks.append(cb)
+                return
+            reason = self._reason
+        cb(reason)
 
 
 class SwarmRunExecutionTracker:
@@ -108,6 +113,9 @@ class SwarmRunExecutionTracker:
         """
         cfg_str = json.dumps(config or {}, ensure_ascii=False, default=str)
         with sqlite3.connect(self.db_path, timeout=30) as conn:
+            # Serialize the lookup and insert/retry across all tracker
+            # instances, including separate worker processes.
+            conn.execute("BEGIN IMMEDIATE")
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
 
@@ -133,6 +141,8 @@ class SwarmRunExecutionTracker:
                             total_agents = ?,
                             completed_agents = 0,
                             failed_agents = 0,
+                            factors_count = 0,
+                            metrics_json = NULL,
                             started_at = CURRENT_TIMESTAMP,
                             last_heartbeat_at = CURRENT_TIMESTAMP,
                             ended_at = NULL,
@@ -156,6 +166,10 @@ class SwarmRunExecutionTracker:
                     status='running',
                     idempotency_key=excluded.idempotency_key,
                     total_agents=excluded.total_agents,
+                    completed_agents=0,
+                    failed_agents=0,
+                    factors_count=0,
+                    metrics_json=NULL,
                     config_json=excluded.config_json,
                     started_at=CURRENT_TIMESTAMP,
                     last_heartbeat_at=CURRENT_TIMESTAMP,
@@ -277,6 +291,7 @@ class SwarmRunExecutionTracker:
     ) -> list[str]:
         """Detect and fail runs whose heartbeats have stalled beyond timeout."""
         with sqlite3.connect(self.db_path, timeout=30) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
@@ -367,7 +382,7 @@ class HeartbeatMonitor:
                 self.tracker.update_heartbeat(self.run_id)
             except Exception as exc:
                 logger.warning(f"Heartbeat failed for {self.run_id}: {exc}")
-            time.sleep(self.interval)
+            self._stop_event.wait(self.interval)
 
     def stop(self) -> None:
         self._stop_event.set()
