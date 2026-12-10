@@ -661,7 +661,7 @@ Agent E 落地状态：
 | P0 | 密钥轮换与历史清理 | 该密钥仍在 git 历史（386b0cba3）中可读 | 去网关控制台吊销/轮换；必要时用 filter-repo 清理历史（需备份与推送协调） | 手工 + `git log -S` |
 | P3 | 编辑器体积 | Monaco 分包仍 3.6MB，编辑器页面必付 | 评估 CodeMirror 6（约 1/10 体积） | 体积对比 + 手工回归 || P2 | CI 缺“最小安装”门禁 | 目前 CI 装全量 requirements，`pip install -e .` 的可用性无自动化保障 | 增加 job：`pip install -e .` + 跑 core import 审计脚本 | `.github/workflows/ci.yml` |
 | P2 | CI 缺“干净环境安装”门禁 | 依赖声明正确性目前靠人工审计，CI 直接 `pip install -r requirements.txt`（全量），无法暴露 extras 漂移 | 增加一个 job：`pip install -e .[test,web]` 后跑 `tests/unit` | `.github/workflows/ci.yml` + 本地 dry review |
-| P2 | 仓库历史瘦身（`.git` 11GB） | 历史 blob 含两个 56MB arXiv JSON、多版 `chroma.sqlite3`、PDF 与早期 market_data；当前跟踪面只有 337 文件、无二进制产物 | 先 `git gc --prune=now`（无风险）；重写历史/LFS 需备份与单独计划 | `git count-objects -vH` 前后对比 |
+| ✅ 已完成 (2026-12-11) | 仓库体积回收 | `git gc --prune=now` 回收不可达对象：`.git` **11 GB → 40 MB**（pack 10.88 GiB → 39.6 MiB），克隆 158MB；`git fsck` 干净、152 个提交与本轮 12 个提交全部可达 | 完成 | `du -sh .git` + `git fsck` + 克隆冒烟 |
 | P2 | Rust 化边界设计 | 已有 `polars_plugins` 和 Tauri sidecar，但缺少正式迁移边界 | 写 Rust migration RFC，先锁定 Python/Rust 数据协议 | 单独文档，不直接改运行代码 |
 | ✅ 已完成 (2026-12-10) | 时间戳与告警收敛 | `pytest.ini` 固定 `asyncio_default_fixture_loop_scope`（弃用告警 1→0）；脚本 `datetime.utcnow()` 清零；`main.py` 报告时间戳改 UTC | 完成 | 全量 pytest 输出 + ruff |
 | P2 | CI 与 packaging 长期稳定性 | 当前 CI 策略已改善，但外部/native job 仍依赖环境 | 定期跑 native/external 手工 job，记录失败原因 | `verification_matrix.md` 的 `ci-packaging` |
