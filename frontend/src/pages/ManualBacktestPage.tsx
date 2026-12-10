@@ -5,7 +5,7 @@ import {
   Group,
   type PanelImperativeHandle,
 } from 'react-resizable-panels';
-import { CodeEditor } from '../components/CodeEditor';
+import { CodeEditorLazy } from '../components/CodeEditorLazy';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { JsonView } from '../components/JsonView';
 import { MetricGrid } from '../components/MetricGrid';
@@ -22,17 +22,18 @@ const defaultRequest = {
   expression: 'Rank(Delta($close, 5))',
   start_date: '2017-01-01',
   end_date: '2020-10-31',
-  engine: 'polars',
-  market: '000300.XSHG',
+  engine: 'pandas',
+  market: 'LOCAL_FUTURES',
   daily_normalize: true,
-  run_robustness: true,
+  run_robustness: false,
   skip_validation: false,
-  label: 'Web manual backtest',
-  data_backend: 'ricequant',
-  market_profile: 'cn_stock',
+  label: 'Local futures backtest',
+  data_backend: 'local',
+  market_profile: 'futures',
   market_mode: 'single',
-  market_profiles: ['cn_stock'],
-  local_data_path: '',
+  market_profiles: ['futures'],
+  local_data_path:
+    '/mnt/sn8100/@home/wh/Documents/finance/aiminer/data/cache/cn_futures_dominant_1d.parquet',
   local_data_layout: 'auto',
 };
 
@@ -142,7 +143,7 @@ export function ManualBacktestPage() {
         >
           <label className="field">
             Expression
-            <CodeEditor
+            <CodeEditorLazy
               value={payload.expression}
               onChange={(expression) => setPayload({ ...payload, expression })}
               language="python"

@@ -1,9 +1,13 @@
 import { loader } from '@monaco-editor/react';
-import * as monaco from 'monaco-editor';
-import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
-import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
+// Import the editor API instead of the umbrella `monaco-editor` entry: the
+// umbrella pulls every language service (TypeScript, CSS, HTML) and their
+// workers, which dominated the bundle (~6.7 MB of ts.worker alone) although
+// this workstation only edits python / json / markdown buffers.
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
+import 'monaco-editor/esm/vs/basic-languages/python/python.contribution.js';
+import 'monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution.js';
+import 'monaco-editor/esm/vs/language/json/monaco.contribution.js';
 import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
-import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 
 type MonacoEnvironmentWithWorkers = typeof globalThis & {
@@ -18,15 +22,6 @@ monacoGlobal.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
     if (label === 'json') {
       return new jsonWorker();
-    }
-    if (label === 'css' || label === 'scss' || label === 'less') {
-      return new cssWorker();
-    }
-    if (label === 'html' || label === 'handlebars' || label === 'razor') {
-      return new htmlWorker();
-    }
-    if (label === 'typescript' || label === 'javascript') {
-      return new tsWorker();
     }
     return new editorWorker();
   },

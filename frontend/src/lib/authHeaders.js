@@ -2,6 +2,7 @@
 
 export function getBearerlessToken(value) {
   return String(value ?? '')
+    .trim()
     .replace(/^Bearer\s+/i, '')
     .trim();
 }

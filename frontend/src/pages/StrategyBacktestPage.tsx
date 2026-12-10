@@ -10,7 +10,7 @@ import {
   Group,
   type PanelImperativeHandle,
 } from 'react-resizable-panels';
-import { CodeEditor } from '../components/CodeEditor';
+import { CodeEditorLazy } from '../components/CodeEditorLazy';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { JsonView } from '../components/JsonView';
 import { MetricGrid } from '../components/MetricGrid';
@@ -38,11 +38,12 @@ const SEED_PAGE_SIZE = 40;
 const defaultConfig = strategyTemplates[defaultTemplateKey];
 
 const defaultRunSettings = {
-  data_backend: 'ricequant',
-  market_profile: 'cn_stock',
+  data_backend: 'local',
+  market_profile: 'futures',
   market_mode: 'single',
-  market_profiles: 'cn_stock',
-  local_data_path: '',
+  market_profiles: 'futures',
+  local_data_path:
+    '/mnt/sn8100/@home/wh/Documents/finance/aiminer/data/cache/cn_futures_dominant_1d.parquet',
   local_data_layout: 'auto',
 };
 
@@ -157,6 +158,8 @@ function normalizeStrategyConfig(
   };
 }
 
+const HISTORY_PAGE_SIZE = 40;
+
 export function StrategyBacktestPage() {
   const [expression, setExpression] = useState('Rank(Delta($close, 5))');
   const [templateKey, setTemplateKey] = useState(defaultTemplateKey);
@@ -188,6 +191,7 @@ export function StrategyBacktestPage() {
     queryFn: () => api.getFactor(selectedFactorId!),
     enabled: Boolean(selectedFactorId),
   });
+  const [historyVisible, setHistoryVisible] = useState(HISTORY_PAGE_SIZE);
   const history = useQuery({
     queryKey: ['strategy-history'],
     queryFn: api.strategyHistory,
@@ -375,7 +379,7 @@ export function StrategyBacktestPage() {
         >
           <label className="field">
             Signal Expression
-            <CodeEditor
+            <CodeEditorLazy
               value={expression}
               onChange={setExpression}
               language="python"
@@ -500,7 +504,7 @@ export function StrategyBacktestPage() {
           {advancedMode ? (
             <label className="field">
               Strategy JSON
-              <CodeEditor
+              <CodeEditorLazy
                 value={strategyJson}
                 onChange={setStrategyJson}
                 language="json"
@@ -972,7 +976,7 @@ export function StrategyBacktestPage() {
           ) : null}
           <label className="field">
             Strategy JSON
-            <CodeEditor
+            <CodeEditorLazy
               value={strategyJson}
               onChange={setStrategyJson}
               language="json"
@@ -990,7 +994,7 @@ export function StrategyBacktestPage() {
             </div>
           ) : null}
           <div className="list">
-            {(history.data ?? []).map((entry, index) => {
+            {(history.data ?? []).slice(0, historyVisible).map((entry, index) => {
               const id = String(entry.strategy_id ?? '');
               return (
                 <div
@@ -1052,6 +1056,22 @@ export function StrategyBacktestPage() {
                 </div>
               );
             })}
+            {(history.data ?? []).length > historyVisible ? (
+              <button
+                type="button"
+                className="button"
+                style={{ marginTop: 8 }}
+                onClick={() =>
+                  setHistoryVisible((prev) => prev + HISTORY_PAGE_SIZE)
+                }
+              >
+                Show {Math.min(
+                  HISTORY_PAGE_SIZE,
+                  (history.data ?? []).length - historyVisible,
+                )}{' '}
+                more of {(history.data ?? []).length}
+              </button>
+            ) : null}
             {!history.isPending && !(history.data ?? []).length ? (
               <p className="muted">No saved strategies yet.</p>
             ) : null}

@@ -10,7 +10,9 @@ import { buildAuthHeaders } from './authHeaders.js';
 
 export { buildAuthHeaders, getBearerlessToken } from './authHeaders.js';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '')
+  .trim()
+  .replace(/\/+$/, '');
 const PAGE_LIMIT = 200;
 export const TOKEN_STORAGE_KEY = 'aiminer.apiToken';
 export const TOKEN_CHANGED_EVENT = 'aiminer:api-token-changed';
@@ -32,6 +34,8 @@ type RunStatusView = {
   canStop: boolean;
   isStopping: boolean;
   isTerminal: boolean;
+  /** True when the operator explicitly stopped this run. */
+  operatorStopped: boolean;
   label: string;
   showDelete: boolean;
 };
@@ -70,11 +74,8 @@ export function setStoredToken(value: string) {
   }
   const previous = getStoredToken();
   const normalized = value.trim();
-  if (normalized) {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, normalized);
-  } else {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-  }
+  // An explicitly cleared token must override the build-time default too.
+  window.localStorage.setItem(TOKEN_STORAGE_KEY, normalized);
   const next = getStoredToken();
   if (next !== previous) {
     window.dispatchEvent(
@@ -153,18 +154,25 @@ export function getErrorMessage(error: unknown, fallback = 'Request failed.') {
 }
 
 export function getRunStatusView(
-  run: Pick<SwarmRunSummary, 'status' | 'is_active'> | null | undefined,
+  run:
+    | Pick<SwarmRunSummary, 'status' | 'is_active' | 'stop_requested'>
+    | null
+    | undefined,
   options: { stopRequested?: boolean } = {},
 ): RunStatusView {
   const rawStatus = String(run?.status ?? 'loading').toLowerCase();
   const isActive = Boolean(run?.is_active);
   const stopRequested = Boolean(options.stopRequested);
+  // A run the operator stopped is not the same as one that finished its work,
+  // even though both end in a terminal state.
+  const operatorStopped = Boolean(run?.stop_requested);
 
   if (!run) {
     return {
       canStop: false,
       isStopping: false,
       isTerminal: false,
+      operatorStopped: false,
       label: 'loading',
       showDelete: false,
     };
@@ -179,6 +187,7 @@ export function getRunStatusView(
       canStop: false,
       isStopping: true,
       isTerminal: false,
+      operatorStopped,
       label: 'stopping',
       showDelete: false,
     };
@@ -189,16 +198,18 @@ export function getRunStatusView(
       canStop: false,
       isStopping: false,
       isTerminal: true,
+      operatorStopped,
       label: rawStatus,
       showDelete: true,
     };
   }
 
-  if (['pending', 'running'].includes(rawStatus)) {
+  if (['starting', 'pending', 'running'].includes(rawStatus)) {
     return {
       canStop: true,
       isStopping: false,
       isTerminal: false,
+      operatorStopped,
       label: rawStatus,
       showDelete: false,
     };
@@ -208,9 +219,69 @@ export function getRunStatusView(
     canStop: false,
     isStopping: false,
     isTerminal: false,
+    operatorStopped,
     label: rawStatus,
     showDelete: false,
   };
+}
+
+export const SWARM_CONFIG_KEYS = [
+  'iterations',
+  'mode',
+  'data_backend',
+  'engine',
+  'roles',
+  'market_start',
+  'market_end',
+  'market_mode',
+  'market_profile',
+  'market_profiles',
+  'local_data_path',
+  'local_data_layout',
+  'llm_provider',
+  'llm_model',
+  'llm_base_url',
+  'llm_reasoning_effort',
+  'embedding_provider',
+  'parallel',
+  'swarm_executor',
+] as const;
+
+/**
+ * Build the payload for re-running a finished swarm with its previous config.
+ *
+ * Idempotency: `client_run_key` must not be reused, otherwise the API answers
+ * `{"status": "existing"}` and no new run is created. Unknown keys are dropped
+ * so a manifest written by an older version cannot make the request 422.
+ */
+export function buildRestartPayload(
+  config: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const source = config ?? {};
+  const payload: Record<string, unknown> = {};
+  for (const key of SWARM_CONFIG_KEYS) {
+    const value = source[key];
+    if (value !== undefined && value !== null && value !== '') {
+      payload[key] = value;
+    }
+  }
+  const iterations = Number(payload.iterations ?? 1);
+  payload.iterations = Number.isFinite(iterations) && iterations >= 1
+    ? Math.floor(iterations)
+    : 1;
+  return payload;
+}
+
+export function getRunFailure(
+  run: Pick<SwarmRunSummary, 'status' | 'failure_reason'> | null | undefined,
+): string | null {
+  if (!run) return null;
+  const reason = String(run.failure_reason ?? '').trim();
+  if (!reason) return null;
+  const status = String(run.status ?? '').toLowerCase();
+  // A stop/scancel also ends without factors; only surface real failures.
+  if (status !== 'failed' && status !== 'error') return null;
+  return reason;
 }
 
 export function deskFetch(path: string, init: RequestInit = {}) {
@@ -226,34 +297,19 @@ export function deskFetch(path: string, init: RequestInit = {}) {
 }
 
 async function request<T>(input: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
-  if (!headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-
-  const storedToken = getStoredToken();
-  for (const [key, value] of Object.entries(buildAuthHeaders(storedToken))) {
-    headers.set(key, String(value));
-  }
-
-  const response = await fetch(withBase(input), {
-    ...init,
-    headers,
-  });
+  const response = await deskFetch(input, init);
   if (!response.ok) {
+    const text = await response.text();
+    let detail = text;
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
       try {
-        const payload = (await response.json()) as unknown;
-        throw toApiError(response.status, extractErrorDetail(payload));
-      } catch (error) {
-        if (error instanceof Error) {
-          throw error;
-        }
+        detail = extractErrorDetail(JSON.parse(text)) || text;
+      } catch {
+        // Proxies can label plain-text errors as JSON; preserve HTTP status.
       }
     }
-    const text = await response.text();
-    throw toApiError(response.status, text);
+    throw toApiError(response.status, detail);
   }
   const contentType = response.headers.get('content-type') ?? '';
   if (contentType.includes('application/json')) {
@@ -261,6 +317,8 @@ async function request<T>(input: string, init?: RequestInit): Promise<T> {
   }
   return response.text() as Promise<T>;
 }
+
+export { request as deskRequest };
 
 async function requestAllPages<T>(path: string): Promise<T[]> {
   const items: T[] = [];
@@ -439,13 +497,13 @@ export const api = {
         method: 'POST',
       },
     ),
+  // Writes require an explicit confirm flag; the endpoint treats anything
+  // else as a dry-run so a mis-specified request can never rewrite the vault.
   wikiMigrate: (dryRun = true) =>
-    request<Record<string, unknown>>(
-      withQuery('/api/wiki/migrate', { dry_run: dryRun }),
-      {
-        method: 'POST',
-      },
-    ),
+    request<Record<string, unknown>>('/api/wiki/migrate', {
+      method: 'POST',
+      body: JSON.stringify({ dry_run: dryRun, confirm: !dryRun }),
+    }),
   adminReset: (payload: {
     scopes?: string[];
     confirm?: boolean;

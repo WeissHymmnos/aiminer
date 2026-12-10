@@ -53,7 +53,7 @@ function useStoredTokenSnapshot() {
       setToken(detail?.token ?? getStoredToken());
     };
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === TOKEN_STORAGE_KEY) {
+      if (event.key === TOKEN_STORAGE_KEY || event.key === null) {
         refreshToken();
       }
     };
@@ -78,25 +78,34 @@ export function useSocketFeed() {
     let active = true;
     let retry = 1000;
     let socket: WebSocket | null = null;
-    let pingTimer: any = 0;
-    let reconnectTimer: any = 0;
+    let pingTimer = 0;
+    let reconnectTimer = 0;
     let hadError = false;
+    setEvents([]);
 
     function connect() {
-      const url = getSocketUrl(token);
+      if (!active) return;
+      let currentSocket: WebSocket;
+      try {
+        currentSocket = new WebSocket(getSocketUrl(token));
+      } catch {
+        setStatus('error');
+        return;
+      }
 
-      console.log(
-        `[WebSocket] Connecting to ${url.replace(/([?&]token=)[^&]+/, '$1***')}...`,
-      );
       hadError = false;
       setStatus('connecting');
 
-      socket = new WebSocket(url);
+      socket = currentSocket;
 
       socket.onmessage = (event) => {
+        if (!active || socket !== currentSocket) return;
         if (event.data === 'pong') return;
         try {
           const payload = JSON.parse(event.data) as SocketEvent;
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            return;
+          }
           setEvents((previous) => {
             const next = [...previous, payload];
             return next.length > 500 ? next.slice(-500) : next;
@@ -108,20 +117,21 @@ export function useSocketFeed() {
       };
 
       socket.onopen = () => {
+        if (!active || socket !== currentSocket) return;
         console.log('[WebSocket] Connection established');
         setStatus('open');
         retry = 1000;
         pingTimer = window.setInterval(() => {
-          if (socket?.readyState === WebSocket.OPEN) {
-            socket.send('ping');
+          if (active && currentSocket.readyState === WebSocket.OPEN) {
+            currentSocket.send('ping');
           }
         }, 15000);
       };
 
       socket.onclose = (event) => {
+        if (!active || socket !== currentSocket) return;
         setStatus(hadError ? 'error' : 'closed');
         window.clearInterval(pingTimer);
-        if (!active) return;
 
         console.log(
           `[WebSocket] Closed (code: ${event.code}). Retrying in ${retry}ms...`,
@@ -130,11 +140,12 @@ export function useSocketFeed() {
         retry = Math.min(retry * 2, 15000);
       };
 
-      socket.onerror = (error) => {
-        console.error('[WebSocket] Error occurred', error);
+      socket.onerror = () => {
+        if (!active || socket !== currentSocket) return;
+        console.error('[WebSocket] Connection error');
         hadError = true;
         setStatus('error');
-        socket?.close();
+        currentSocket.close();
       };
     }
 
