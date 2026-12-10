@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 03:20 - 安全：移除提交历史里的硬编码网关密钥 + 密钥扫描门禁
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 修掉仓库中硬编码的真实 API 密钥，并加自动化门禁防止再犯 |
+| 触发来源 | 提交前的密钥扫描发现 `scripts/cpa_muse_bridge.py` 把 `MUSE_UPSTREAM_API_KEY` 的**默认值**写成了一把真实密钥（`sk-...`），来自更早的提交 386b0cba3，不是本轮引入 |
+| 涉及模块 | `security`，`scripts/cpa_muse_bridge.py`，`tests/unit/test_no_hardcoded_secrets.py` |
+| 复现方式 | `git grep -nE "oc_sk_[A-Za-z0-9]{20,}\|sk-[A-Za-z0-9]{32,}" HEAD` → 命中 `scripts/cpa_muse_bridge.py:29` |
+| 修改摘要 | ① 删除硬编码默认值，改为 `MUSE_UPSTREAM_API_KEY` 或 `OPENCODE_API_KEY`（必须显式配置）；② 新增 `_require_upstream_key()`：未配置时返回 503 而不是向上游发空 Bearer；`_build_upstream_headers()` 在无密钥时拒绝构造请求；③ 新增 `tests/unit/test_no_hardcoded_secrets.py`：扫描全部跟踪文本文件中的 `oc_sk_/sk-/sk-proj-/ghp_/AIza/xox*` 形态，允许占位符，跳过二进制与 lock |
+| 验证命令 | `grep -c "REDACTED_ROTATE_ME" scripts/cpa_muse_bridge.py`（应为 0）<br>`python -m pytest tests/unit/test_no_hardcoded_secrets.py -q`<br>**负向验证**：把一把假密钥写进临时文件并 `git add` 后重跑 → 必须失败<br>全量 `pytest -m "not external and not native"`；`ruff` |
+| 验证结果 | 密钥已从工作树移除（`grep` 计数 0）；扫描测试通过；负向验证成功：`git add` 一个含 `oc_sk_...` 的文件后测试立即失败并精确指出 `scripts/_secret_probe.py:2`，移除后恢复通过；全量 `3596 passed, 7 skipped`；ruff 干净 |
+| 剩余风险 | **该密钥仍存在于 git 历史（386b0cba3）中**，任何拿到仓库的人都能读到，必须去 OpenCode/网关控制台**吊销并轮换**；历史重写（filter-repo/BFG）属破坏性操作，需你确认后再做 |
+| 下一步 | ① **立刻轮换这把密钥**；② 若需要，我可以准备 `git filter-repo` 的历史清理步骤（含备份与推送协调）；③ 可把该扫描并入 CI 的 backend-unit job |
+
 ### 2026-12-11 03:05 - 队列清空：成本口径开关、TUI 停止标记、UI 删除链路、CI native 前置检查
 
 | 字段 | 内容 |
