@@ -657,6 +657,8 @@ Agent E 落地状态：
 | ✅ 已完成 (2026-12-11) | Wiki API 重复解析整库 | `_load_wiki_pages` 每次请求解析 20,097 个 md（1.07s）；新增基于 `scandir` 签名的页面/图谱缓存后 **1.07s → 45ms**，`/api/wiki/index` **1.25s → 0.078s**；5 例缓存/失效测试 | 完成 | `tests/unit/test_wiki_cache.py`、真实端点与浏览器计时 |
 | ✅ 已完成 (2026-12-11) | `/api/wiki/lint` 复用缓存 + LLMWiki 实例复用 | 实例级 `_scan_vault` 缓存 + 按库签名复用实例：lint `1.53s → 0.125s`，`/api/wiki/index` `0.89s → 0.056s`；7 例缓存测试 | 完成 | `tests/unit/test_wiki_cache.py` |
 | ✅ 已完成 (2026-12-11) | 前端首屏优化 | Monaco 分包 + `IntersectionObserver` 按需加载（`/wiki` 不再加载 3.6MB）；历史列表窗口化 + `content-visibility`：`/strategy` DOM **9,001 → 834**、Monaco 实例 2 → 1、`loadEventEnd 555ms → 54ms` | 完成 | CDP 冷缓存实测 + `npm test` |
+| ✅ 已完成 (2026-12-11) | 硬编码密钥清理 | `scripts/cpa_muse_bridge.py` 默认值里有一把真实网关密钥（历史提交引入），已移除并改为必须显式配置 + 503 兜底；新增 `tests/unit/test_no_hardcoded_secrets.py` 扫描跟踪文件（负向验证通过） | 完成（**密钥需轮换**） | `tests/unit/test_no_hardcoded_secrets.py` |
+| P0 | 密钥轮换与历史清理 | 该密钥仍在 git 历史（386b0cba3）中可读 | 去网关控制台吊销/轮换；必要时用 filter-repo 清理历史（需备份与推送协调） | 手工 + `git log -S` |
 | P3 | 编辑器体积 | Monaco 分包仍 3.6MB，编辑器页面必付 | 评估 CodeMirror 6（约 1/10 体积） | 体积对比 + 手工回归 || P2 | CI 缺“最小安装”门禁 | 目前 CI 装全量 requirements，`pip install -e .` 的可用性无自动化保障 | 增加 job：`pip install -e .` + 跑 core import 审计脚本 | `.github/workflows/ci.yml` |
 | P2 | CI 缺“干净环境安装”门禁 | 依赖声明正确性目前靠人工审计，CI 直接 `pip install -r requirements.txt`（全量），无法暴露 extras 漂移 | 增加一个 job：`pip install -e .[test,web]` 后跑 `tests/unit` | `.github/workflows/ci.yml` + 本地 dry review |
 | P2 | 仓库历史瘦身（`.git` 11GB） | 历史 blob 含两个 56MB arXiv JSON、多版 `chroma.sqlite3`、PDF 与早期 market_data；当前跟踪面只有 337 文件、无二进制产物 | 先 `git gc --prune=now`（无风险）；重写历史/LFS 需备份与单独计划 | `git count-objects -vH` 前后对比 |
