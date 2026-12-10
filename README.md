@@ -53,6 +53,12 @@ pip install -e ".[all]"
 cd polars_plugins && maturin develop --release
 ```
 
+注意两点（均来自实测）：
+
+- 请用**目标 Python 环境**的解释器编译，否则会生成 ABI 不匹配的 wheel：
+  `maturin develop --release` 会使用当前激活环境的 Python，也可显式给 `maturin build -i "$(which python)"`。
+- `ethnum` 已固定在 `1.5.3`（`Cargo.toml` 显式声明）：`1.5.2` 在 rustc ≥ 1.8x 上会因 `cannot transmute between types of different sizes` 编译失败。
+
 ### 配置环境变量
 
 复制环境变量模板并填入所需的模型密钥与行情凭证：
@@ -63,7 +69,8 @@ cp .env.example .env
 
 常用配置项：
 
-- **LLM 接口密钥**：支持 `ZHIPU_API_KEY`（智谱 GLM）、`KIMI_API_KEY`、`QWEN_API_KEY`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY`、`GROQ_API_KEY` 等，系统会根据环境变量或命令行参数自动初始化客户端。
+- **LLM 接口密钥**：支持 `ZHIPU_API_KEY`（智谱 GLM）、`KIMI_API_KEY`、`QWEN_API_KEY`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY`、`GROQ_API_KEY`、`OPENCODE_API_KEY`（OpenCode Go 网关）等，系统会根据环境变量或命令行参数自动初始化客户端。
+- **显式模型选择**：`AIMINER_LLM_PROVIDER` / `AIMINER_LLM_MODEL` / `AIMINER_LLM_REASONING_EFFORT`（`low|medium|high|xhigh`）优先于密钥自动探测；推理强度仅下发到支持该字段的网关（OpenAI 系、OpenCode Go、OpenRouter）。
 - **RiceQuant 凭证**：使用米筐线上数据或评估模式时，需配置 `RQ_TOKEN`，或同时配置 `RQ_USER` 与 `RQ_PASS`。
 - **本地向量嵌入**：设置 `USE_LOCAL_EMBEDDING=true` 可改用本地 Sentence-Transformers 模型生成知识库向量，无需调用远端 Embedding 接口。
 - **运行目录**：默认使用仓库根目录下的 `data/`、`results/` 与 `logs/`，可通过 `AIMINER_DATA_DIR`、`AIMINER_RESULTS_DIR`、`AIMINER_LOGS_DIR` 覆盖。
@@ -90,6 +97,8 @@ cd frontend && npm run build && cd ..
 ```
 
 `start_web.sh` 会统一导出 `AIMINER_DATA_DIR`、`AIMINER_RESULTS_DIR` 与 `AIMINER_LOG_DIR`，确保 API、Swarm 子进程、手工回测与前端读取同一套数据库和日志目录。
+
+脚本直接使用 `envs/<CONDA_ENV>/bin/python`（不走 `conda run`，以保证信号能真正送达），因此 `Ctrl+C` / `SIGTERM` 会一并结束后端与其派生的 Swarm 子进程；端口被占用时会自动顺延并同步 CORS 白名单。
 
 ### 2. 命令行多智能体挖掘（Swarm）
 
@@ -133,7 +142,24 @@ PYTHONPATH=src python -m aiminer.manager \
 
 系统通过 `codex exec` 在只读临时会话中调用本地 CLI。可通过环境变量 `AIMINER_CODEX_CMD` 指定可执行文件路径，`AIMINER_CODEX_TIMEOUT_SECONDS` 调整单次调用超时，`AIMINER_CODEX_REASONING_EFFORT`（`low` / `medium` / `high` / `xhigh`）设置默认推理强度。Web 工作台的启动表单同样支持上述参数。
 
-### 4. 单智能体调试与终端工作台（TUI）
+### 4. 使用 OpenCode Go 网关（pi 的 `opencode-go` provider）
+
+若已在 `opencode` 控制台登录（pi 默认 provider 即 `opencode-go`），可直接复用同一把密钥：
+
+```bash
+export OPENCODE_API_KEY="oc_sk_..."
+export OPENCODE_GO_BASE_URL="https://opencode.ai/inference/go/openai/v1"
+export AIMINER_LLM_PROVIDER=opencode-go
+export AIMINER_LLM_MODEL=deepseek-v4.1-flash
+export AIMINER_LLM_REASONING_EFFORT=high
+```
+
+注意两点：
+
+- 该网关要求每个请求携带 `x-opencode-session` 路由头，AIMiner 会自动生成并复用进程级会话 ID，也可用 `OPENCODE_SESSION_ID` 固定。
+- `OPENAI_BASE_URL` 只对 `openai` provider 生效，不会泄漏到 `opencode-go`、`deepseek` 等其它 provider。
+
+### 5. 单智能体调试与终端工作台（TUI）
 
 调试单个研究闭环或算子路由时，可运行单 Agent 入口：
 
@@ -147,7 +173,7 @@ PYTHONPATH=src python -m aiminer.main --iterations 3 --mode ricequant
 PYTHONPATH=src python -m aiminer.tui
 ```
 
-### 5. 接口鉴权与任务终止状态
+### 6. 接口鉴权与任务终止状态
 
 在共享环境部署 Web/API 时，可通过环境变量开启访问控制：
 
@@ -230,6 +256,15 @@ PYTHONPATH=src pytest -m native -q
 ```
 
 也可运行 `python scripts/verify_ci_matrix.py` 一键检查语法编译、CI 配置、Ruff 代码规范与 Pytest 用例收集。
+
+单测默认在 hermetic 环境下运行：`tests/conftest.py` 会清除 shell 中残留的 `AIMINER_*`、各 provider 密钥与 base URL，避免本机配置影响测试结论。若某个用例确实需要真实环境，可设置 `AIMINER_TEST_ALLOW_AMBIENT_ENV=1`。
+
+需要验证真实运行链路（真实 uvicorn 进程 + 真实子进程）时，可执行生命周期冒烟脚本，覆盖 `start → logs → stop → delete`：
+
+```bash
+PYTHONPATH=src python scripts/smoke_run_lifecycle.py \
+  --local-data-path data/cache/cn_futures_dominant_1d.parquet
+```
 
 需要清理历史运行产物时，可使用 `scripts/reset_workspace.py`。该脚本默认为只读预览（dry-run），加上 `--confirm` 后才会将匹配文件移入回收目录 `results/.trash/<timestamp>/`：
 

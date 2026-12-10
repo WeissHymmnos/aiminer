@@ -587,18 +587,81 @@ Agent E 落地状态：
 | 测试失败来源不明 | 改动范围外的失败可能是环境或历史脏状态 | 记录命令、错误、隔离假设 |
 | 修改范围失控 | 一个问题牵出多个架构层变更 | 拆分新任务，不在同一轮混改 |
 
+### 2026-12-10 本轮落地状态
+
+本轮按用户指令把 LLM 网关切到 pi 的 `opencode-go` + `deepseek-v4.1-flash`，并顺带修掉本机可复现的 114 个 unit 失败与若干真实缺陷：
+
+- `core/llm.py`：opencode 网关必需的 `x-opencode-session` 头、`reasoning_effort` 真正下发（此前被静默丢弃），provider 级 `default_headers` 抽象。
+- `core/settings.py`：`OPENCODE_API_KEY` 纳入 key 解析；新增 `_provider_base_url_env()`，`OPENAI_BASE_URL` 不再污染 `opencode-go`/`deepseek` 等 provider。
+- `.env`/`.env.example`：默认 `opencode-go` + `deepseek-v4.1-flash` + `high` reasoning，并写明 `OPENCODE_API_KEY`/`OPENCODE_GO_BASE_URL`。
+- `tests/conftest.py`：autouse `hermetic_environment` 隔离 ambient `AIMINER_*`/provider key/base URL（80 个参数矩阵失败由此而来）。
+- 依赖：`pyarrow` 进入核心依赖（polars `to_pandas()`、pandas parquet），修掉 27 个 cross-engine + 1 个 local-data 失败。
+- turnover 口径统一为“从空仓起算交易量”：`rq_eval`、两个 impact model、`strategy`、`futures_exec` 一致，`effective_cost_bps` 不再被首日成本扭曲。
+- TUI：`tui.tcss` 进包 + `package-data`，`resolve_tui_css_path()` 三级回退，`aiminer-tui --help` 可用。
+- CLI：`--llm-provider`/`--embedding-provider`/`--llm-reasoning-effort` 引用 `SUPPORTED_*` 常量（此前 `opencode-go` 无法从 CLI 选择）。
+- 新增 `scripts/smoke_run_lifecycle.py`：真实 uvicorn 的 start→logs→stop→delete 冒烟，已跑通。
+- `SwarmConfig` 不再硬编码 `kimi`；前端 swarm 表单不再硬编码网关与绝对路径，留空即沿用服务端 `.env`。
+- 新增 `SwarmRunFailed`：所有子 agent 都失败时 run 收尾为 `failed` 并带 `failure_reason`（此前会伪装成 `completed`）。
+- 真实浏览器验收：`/runs` 列表、Start Run、Live Logs WebSocket 实时流、run detail 终态徽标、`/wiki`（索引/详情/backlinks/图谱）、`/manual`（真实因子回测 + 曲线图）、`/ops`（reset dry-run 预览）、`/strategy`（模板/参数/因子种子/历史）均已确认。
+- 高危修复：`/api/wiki/migrate` 在收到 JSON body 时会忽略 `dry_run` 并**真实写盘**，已改为 `confirm` 门控 + 5 例契约测试。
+- 修复集成测试把 strategy 记录写进生产 `results/alpha_miner.db` 的隔离缺陷（已清理脏数据并验证计数不再变化）。
+- Run Detail 增加失败横幅与 `Delete Run`（终态），并真实验证“点删除 → 回列表 → API 404”。
+- 修复长角色名被改写成“遗传交叉”的错标缺陷（保留标签 / 80 字符截断，交叉因子仍显式标注）。
+- 静默降级清零：26 处 `except Exception: pass` 改为带上下文的 `logger.debug`。
+- 新增 `tests/unit/test_strategy_delete_scope.py`，锁死 strategy 删除的作用域语义。
+- 策略核心 golden sample 建立（7 例，可手算复核），并显式记录策略侧/因子侧成本口径相差 2 倍这一待决策项。
+- Run Detail 增加 Restart（真实 `buildRestartPayload` + 真实 API 验证生成新 run）；前端测试增至 16 例。
+- 时间戳统一 UTC、pytest-asyncio 弃用告警消除、脚本 `datetime.utcnow()` 清零。
+- polars 评估引擎真实链路验证（REAL 指标、无 simulated、跑到 strategy_critic）；仓库跟踪面审计确认无二进制产物入库。
+
 ### 优先级队列
 
 当前后续自改进建议按下面顺序推进。已完成项仍保留在上文，下面队列只记录下一阶段需要复核、补测或增强的事项。
 
 | 优先级 | 项目 | 当前风险 | 建议第一步 | 验证入口 |
 | --- | --- | --- | --- | --- |
-| P0 | Swarm run lifecycle 真实环境复核 | 单测已覆盖大部分 API 重启和状态恢复，但真实进程树、uvicorn shutdown、WebSocket 日志仍需端到端验证 | 写一个本地 smoke 脚本或手工 runbook，覆盖 start/stop/delete/status/logs | `verification_matrix.md` 的 `runtime-api`、`frontend-run-control` |
-| P0 | Stop run 前端到后端链路复核 | 用户曾反馈 stop 无效，需要确认当前 UI、API、worker 三层状态是否一致 | 从 Web 点击 Stop，记录网络请求、manifest 状态、进程状态、日志 terminal event | `regression_log.md` 新增真实环境记录 |
-| P1 | 策略回测 golden sample | 策略核心已有单测，但需要固定一组小型 panel 作为跨语言/Rust 化基准 | 构造 3 天 x 4 标的信号和标签，固定 positions/turnover/net_returns 预期值 | `tests/unit/test_strategy_correctness.py` |
+| ✅ 已完成 (2026-12-10) | Swarm run lifecycle 真实环境复核 | 已用真实 uvicorn + 真实子进程验证 start→logs→stop→delete，并确认 stop 后 manifest `stopped`、日志 terminal 事件、DELETE 后 404、无残留进程 | 完成 | `scripts/smoke_run_lifecycle.py`、`regression_log.md` 2026-12-10 条目 |
+| ✅ 已完成 (2026-12-10) | Stop run 链路复核（含真实 UI + 并行拓扑） | 修复三处根因：队列状态回写覆盖 `stopping`、`_stop_process_tree` 同步阻塞请求、缺 `stop_requested` 导致被杀 run 被记为 `completed`；真实 3 角色并行 run 验证 `running→stopping→stopped`（Stop 请求 3.4ms，进程树全退） | 完成 | `tests/unit/test_swarm_stop_semantics.py`、浏览器实机、`regression_log.md` 23:30 |
+| ✅ 已完成 (2026-12-10) | manager 取消文案 + 日志流一致性 | `_operator_stop_requested()` 读 manifest 感知跨进程停止；停止时输出 cancelled 日志、跳过评估/持久化、`cancel_run` 记账；JSONL 里 worker 的 `completed` 直接记为 `stopped`（真实链路仅剩 started→stopping→stopped） | 完成 | `tests/unit/test_swarm_stop_semantics.py`（8 例）、真实 Stop 日志抽查 |
+| ✅ 已完成 (2026-12-10) | executor 选择暴露到 API | `SwarmConfig.swarm_executor`（`process|thread`，含别名与 422 校验）→ 透传 `PortfolioManager`；真实 thread 拓扑 Stop 验证：`ThreadPool` 模式、Stop 3.4ms、`started→stopping→stopped`、无残留进程 | 完成 | `tests/unit/test_api_contract.py`（33 passed）、真实 thread run |
+| ✅ 已完成 (2026-12-10) | 前端 executor 下拉框 | `/runs` 表单新增 `Executor`（server default/process/thread），`SWARM_CONFIG_KEYS` 同步以便 Restart 复用；浏览器实测 UI 起 run 后日志为 `PARALLEL mode (ThreadPool)` | 完成 | `npm test`（17 passed）+ 浏览器实机 |
+ API 已支持 `swarm_executor`，但 Web 表单没有该选项，thread 模式仍需手写请求 | swarm 表单加 `Executor` select 并加入 `SWARM_CONFIG_KEYS` | `npm test` + Web 手工 smoke | `--swarm-executor thread|process` 只有 CLI 能选，Web/API 固定 process，导致 thread 拓扑无法在线验证 | 给 `SwarmConfig` 加 `swarm_executor` 字段并透传 | `tests/unit/test_api_contract.py` + 真实 thread 拓扑 Stop | 被 Stop 的 run 在子进程日志里仍打印 `Swarm execution completed. 0 orthogonal factors`，与最终 `stopped` 状态矛盾 | 在 `PortfolioManager` 里感知取消并发 cancelled by operator 日志 | 目标单测 + 真实 Stop 日志抽查 | API/worker 层已验证（`stopping` → `stopped`，ended_at 写入，日志 terminal event）；前端 UI 点击链路仍需一次真实浏览器验收 | 在 Web 页面点一次 Stop，核对网络请求与 UI 文案 | `regression_log.md` 2026-12-10 + `frontend-run-control` |
+| ✅ 已完成 (2026-12-10) | LLM 网关切到 opencode-go/deepseek | 已完成接入并真实验证（含 `x-opencode-session` 头、reasoning_effort 下发、base URL 不串台）；未覆盖 openrouter/其它网关 | 完成 | `tests/unit/test_llm_provider_wiring.py`、真实单轮 run |
+| ✅ 已完成 (2026-12-10) | hermetic 测试与 ambient 配置隔离 | `tests/conftest.py` 已加 autouse 隔离；需要保持新测试不绕过它 | 新增依赖 ambient env 的测试时，显式 `monkeypatch` 而不是读 `os.environ` | `pytest tests/unit`（在 export 了 `AIMINER_*` 的 shell 下） |
+| ✅ 已完成 (2026-12-10) | 前端手工验收 | 真实 Firefox 验收：`/runs` 列表、Start Run、Live Logs WebSocket、run detail 终态（`failed`/`stopped` 徽标）、`Restart`、`Delete Run`、`/wiki`、`/manual` 图表、`/ops` reset 预览、`/strategy` 全部通过；Stop 点击链路在修复后随真实验证一并通过 | 完成 | `regression_log.md` 多条记录 |
+| 🟡 部分完成 (2026-12-10) | Wiki/Manual 深链按钮验收 | Wiki `Lint` 与 `Migrate Dry Run` 已在浏览器验收（dry-run 用 md5/`find -newermt`/`git status`/`log.md` 四重验证确认零写入）；`/strategy` 历史删除按钮仍未点击（API 层有 4 例测试） | 需要时点一次历史删除并核对 DB 行数 | Web manual smoke |
+| ✅ 已完成 (2026-12-10) | 生成物 index.md 取消跟踪 | `data/wiki_vault/index.md` 每次 run 重编译（本次 +20110 行）却被 git 跟踪；已 `git rm --cached`，功能不受影响（`/api/wiki/index` 直接扫盘） | 完成 | `curl /api/wiki/index` + `git status` |
+| ✅ 已完成 (2026-12-10) | Executor 与 Parallel 联动 | 未勾选 Parallel 时 Executor 下拉禁用并带 title 说明 | 完成 | `npm run build && npm test` | 页面级已通过，但 lint/migrate 按钮、策略历史删除按钮未在 UI 点击过（API 层已测） | 各点一次并记录 | Web manual smoke | 已在真实 Firefox 里验收 `/runs` 列表、Start Run、Live Logs WebSocket、run detail 终态徽标；Wiki/Manual/Strategy/Ops 页面与“运行中点击 Stop”的 UI 文案仍未验收 | 修好可用 LLM key 后用 `--iterations 30` 长 run 点 Stop；逐页过 Wiki/Manual/Strategy/Ops | `regression_log.md` 2026-12-10 20:00 条目 |
+| ✅ 已完成 (2026-12-10) | 失败 run 不再伪装 completed | 新增 `SwarmRunFailed` + `_detect_total_failure()`；真实 401 场景已验证 run 收尾为 `failed` 且 `failure_reason` 可读 | 完成 | `tests/unit/test_manager_strategy_eval.py`、真实 API 复现 |
+| ✅ 已完成 (2026-12-10) | Run Detail 删除/重跑入口 | Delete 与 Restart 均已落地：Restart 用 `buildRestartPayload()` 丢弃 `client_run_key`/未知字段后直接 `POST`，真实 API 验证会生成新 run 且配置一致；浏览器点击因 pire-browser 桥接不可用未做 | 仅剩一次 UI 点击验收 | `frontend/tests/api.test.mjs`、真实 API 复现 |
+| ✅ 已完成 (2026-12-11) | Monaco 瘦身 | 改用 `editor.api` + 按需 contribution（python/markdown/json），`dist` **15MB → 5.2MB**（去掉了 ts/css/html worker）；`/manual` 与 `/strategy` 编辑器渲染、着色、聚焦均正常，console 无报错 | 完成 | `npm run build` 体积对比 + 浏览器回归 |
+| P3 | TS/CSS/HTML 语言服务已移除 | 若将来需要在编辑器里编辑这些语言，需重新按需加载对应 contribution | 按页面动态 import | 目标页面手工验证 | `CodeEditor-*.js` 仍 3.8MB（`ts.worker` 6.7MB + css/html worker 一并打包），但工作站只用 python/json/markdown | 改为 `monaco-editor/esm/vs/editor/editor.api` + 按需 language contribution，随后做一次编辑器视觉回归 | `npm run build` 体积对比 + 手工编辑验证 |
+| ✅ 已完成 (2026-12-10) | 失败原因未在详情页展示 | `getRunFailure()` + 失败横幅，仅 `failed` 状态展示，`stopped` 不误报 | 完成 | `frontend/tests/api.test.mjs` |
+| ✅ 已完成 (2026-12-10) | 角色名 >20 字符被改写成“遗传交叉” | 结果归属错误（池/日志/报告都可能错标）；已改为保留标签、仅 80 字符截断 | 完成 | `tests/unit/test_backend_safety.py` |
+| P1 | `failure_reason` 未在详情页头部展示 | 目前只在 manifest 与日志里，用户需翻日志 | 详情页头部渲染 `failure_reason`（失败态） | `frontend` build + Web manual smoke |
+| ✅ 已完成 (2026-12-10) | 策略回测 golden sample | 新增 `tests/unit/test_strategy_golden_sample.py`（7 例）：截面翻转持仓/日收益/双向换手、成本扣减、`min_holding_days` 延迟离场、NaN 保持持仓、`max_positions` 截断归一、两模块成本口径 2× 关系，全部可手算复核 | 完成 | `tests/unit/test_strategy_golden_sample.py` |
+| P0（需决策） | 成本口径统一 | `StrategyBacktester` 按双向换手 × 每边费率，`RiceQuantEval` 按单向换手 × `cost_bps`；同一笔换手策略侧成本是因子侧的 2 倍（默认参数下约 4 倍） | 二选一：策略侧改为双向总费率(÷2)，或 `AIMINER_COST_BPS` 改为每边费率(×2)；确定后重算 golden baseline | `tests/unit/test_strategy_golden_sample.py` 的 2× 断言 |
+| ✅ 已完成 (2026-12-10) | Wiki migrate dry-run 误写 vault | `POST /api/wiki/migrate` 的 `dry_run` 原为 query 参数，JSON body 会被忽略并触发真实写盘；已改为 `dry_run` 默认 + `confirm` 显式确认，前端同步 | 完成 | `tests/unit/test_wiki_migrate_safety.py` |
+| ✅ 已完成 (2026-12-10) | 历史池记录角色回填核对 | 只读核对 1895 条池记录：47 条“遗传交叉”全部来自 `agent_crossover`(44)/`agent_crossover_pool`(3)，历史无误标，无需回填 | 完成 | SQL 统计 + agent_id 核对 |
+| P1 | 破坏性端点参数一致性审计 | `/api/admin/reset`、`/api/wiki/migrate`、`/api/backtest` 删除类端点混用 query/body，易出现默认值误触发 | 逐个统一为 body 模型 + `confirm` 门控，并加契约测试 | `tests/unit/test_api_contract.py` |
+| ✅ 已完成 (2026-12-10) | 静默降级审计 | 26 处 `except Exception: pass` 全部改为 `logger.debug` 并保留降级行为（含补 5 个模块的 loguru 导入） | 完成 | `grep` 计数 0 + 全量测试 + ruff |
+| ✅ 已完成 (2026-12-10) | Strategy 历史删除作用域 | 新增 `tests/unit/test_strategy_delete_scope.py`：跨 run 同表达式不误删、404、路径穿越、`_safe_segment` 校验 | 完成 | `tests/unit/test_strategy_delete_scope.py` |
+| P1 | 日志级别可配置 | 新加的降级日志都在 DEBUG，生产中默认不可见 | 支持 `AIMINER_LOG_LEVEL` 并按模块暴露 | 手工 run + 日志检查 |
 | P1 | Manual factor chart 前端验收 | 文档和前端已有图表改动，但需要确认空 returns、dict returns、长序列渲染都稳定 | 增加或补充前端层的 chart data contract 测试/手工验收 | `frontend` build + Web manual smoke |
 | P1 | Wiki lint/migrate 操作闭环 | API 和前端操作存在，但应验证 dirty guard 与迁移 dry-run 不会误写 | 用测试 vault 执行 lint/migrate dry-run | `tests/unit` + 手工 Wiki 页 |
+| ✅ 已完成 (2026-12-10) | polars 引擎真实链路验证 | 隔离目录跑 1 轮 `--engine polars`：3 次 polars 因子计算完成，输出 REAL 指标（IC 0.0076/RankIC 0.0155/Sharpe 0.67），无 simulated，链路跑到 strategy_critic 并产图 | 完成 | `regression_log.md` 2026-12-10 23:15 |
+| ✅ 已完成 (2026-12-11) | 前端区分操作员停止 | `getRunStatusView()` 新增 `operatorStopped`；列表显示 `stopped by operator`，详情页显示说明条；真实 Stop 链路浏览器验证通过 | 完成 | `frontend/tests/api.test.mjs`（18 passed）+ 浏览器断言 |
+| ✅ 已完成 (2026-12-11) | 依赖声明审计 + 文档对齐 | `requirements.txt` 与 pyproject 无漂移；未声明 import 仅 5 个且均为可选/软依赖；`instruction.md`/`PRODUCT_MANUAL.md` 已对齐停止语义、migrate confirm、`swarm_executor`、`AIMINER_LOG_LEVEL`、hermetic 隔离 | 完成 | AST 差集脚本 + `git diff --check` + 全量测试 |
+| ✅ 已完成 (2026-12-11) | `start_web.sh` 退出后 uvicorn 变孤儿 | 根因是 `conda run` 不转发 SIGTERM；改为直接解析解释器路径并 `pkill -P` 清理子进程，实测 SIGTERM 后端口关闭、0 残留；顺带真实验收 `--prod`（dist 托管、端口顺延、缺环境降级提示）| 完成 | `bash -n` + 真实启停/端口冲突/降级三组验证 |
+| ✅ 已完成 (2026-12-11) | 最小安装可用性 | 屏蔽可选依赖后逐模块 import：修复前 10/20 失败；`scipy` 移入 core（persistence/manager/alphaeval 模块级使用）、`manual_runner` 的 matplotlib 改惰性导入（图表仍正常渲染）、`noise_proc` 的 qlib 导入加保护；新增 2 个回归测试 | 完成 | import 审计脚本 + 图表渲染验证 + 全量测试 |
+| ✅ 已完成 (2026-12-11) | Wiki API 重复解析整库 | `_load_wiki_pages` 每次请求解析 20,097 个 md（1.07s）；新增基于 `scandir` 签名的页面/图谱缓存后 **1.07s → 45ms**，`/api/wiki/index` **1.25s → 0.078s**；5 例缓存/失效测试 | 完成 | `tests/unit/test_wiki_cache.py`、真实端点与浏览器计时 |
+| ✅ 已完成 (2026-12-11) | `/api/wiki/lint` 复用缓存 + LLMWiki 实例复用 | 实例级 `_scan_vault` 缓存 + 按库签名复用实例：lint `1.53s → 0.125s`，`/api/wiki/index` `0.89s → 0.056s`；7 例缓存测试 | 完成 | `tests/unit/test_wiki_cache.py` |
+| ✅ 已完成 (2026-12-11) | 前端首屏优化 | Monaco 分包 + `IntersectionObserver` 按需加载（`/wiki` 不再加载 3.6MB）；历史列表窗口化 + `content-visibility`：`/strategy` DOM **9,001 → 834**、Monaco 实例 2 → 1、`loadEventEnd 555ms → 54ms` | 完成 | CDP 冷缓存实测 + `npm test` |
+| P3 | 编辑器体积 | Monaco 分包仍 3.6MB，编辑器页面必付 | 评估 CodeMirror 6（约 1/10 体积） | 体积对比 + 手工回归 || P2 | CI 缺“最小安装”门禁 | 目前 CI 装全量 requirements，`pip install -e .` 的可用性无自动化保障 | 增加 job：`pip install -e .` + 跑 core import 审计脚本 | `.github/workflows/ci.yml` |
+| P2 | CI 缺“干净环境安装”门禁 | 依赖声明正确性目前靠人工审计，CI 直接 `pip install -r requirements.txt`（全量），无法暴露 extras 漂移 | 增加一个 job：`pip install -e .[test,web]` 后跑 `tests/unit` | `.github/workflows/ci.yml` + 本地 dry review |
+| P2 | 仓库历史瘦身（`.git` 11GB） | 历史 blob 含两个 56MB arXiv JSON、多版 `chroma.sqlite3`、PDF 与早期 market_data；当前跟踪面只有 337 文件、无二进制产物 | 先 `git gc --prune=now`（无风险）；重写历史/LFS 需备份与单独计划 | `git count-objects -vH` 前后对比 |
 | P2 | Rust 化边界设计 | 已有 `polars_plugins` 和 Tauri sidecar，但缺少正式迁移边界 | 写 Rust migration RFC，先锁定 Python/Rust 数据协议 | 单独文档，不直接改运行代码 |
+| ✅ 已完成 (2026-12-10) | 时间戳与告警收敛 | `pytest.ini` 固定 `asyncio_default_fixture_loop_scope`（弃用告警 1→0）；脚本 `datetime.utcnow()` 清零；`main.py` 报告时间戳改 UTC | 完成 | 全量 pytest 输出 + ruff |
 | P2 | CI 与 packaging 长期稳定性 | 当前 CI 策略已改善，但外部/native job 仍依赖环境 | 定期跑 native/external 手工 job，记录失败原因 | `verification_matrix.md` 的 `ci-packaging` |
 
 ### 文档联动规则
