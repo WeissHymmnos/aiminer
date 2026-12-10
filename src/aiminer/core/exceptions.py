@@ -89,6 +89,15 @@ class AgentExecutionError(WorkflowError):
     """Raised when an individual mining agent encounters an unrecoverable error."""
 
 
+class SwarmRunFailed(WorkflowError):
+    """Raised when a swarm run produced no usable result for every agent.
+
+    A run whose sub-agents all fail (for example an invalid LLM API key) must
+    surface as `failed`; reporting `completed` with zero factors hides the
+    failure from the API, the UI, and the operator.
+    """
+
+
 class TaskStateError(WorkflowError):
     """Raised when a task or run state transition is invalid."""
 

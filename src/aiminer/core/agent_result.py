@@ -110,13 +110,19 @@ def factor_result_view(final_state: dict) -> dict:
     }
 
 
+ROLE_LABEL_MAX_CHARS = 80
+
+
 def _normalize_role_for_result(role_prompt: str | None) -> str | None:
+    """Keep the submitted role label; never re-attribute a run by length."""
     if not role_prompt:
         return role_prompt
     text = str(role_prompt).strip()
-    if len(text) > 20 or text.startswith("You are"):
-        return "遗传交叉"
-    return text
+    if not text:
+        return text
+    if len(text) <= ROLE_LABEL_MAX_CHARS:
+        return text
+    return text[: ROLE_LABEL_MAX_CHARS - 1].rstrip() + "…"
 
 
 def state_to_agent_result(

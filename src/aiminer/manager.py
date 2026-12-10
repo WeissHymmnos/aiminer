@@ -1,6 +1,7 @@
 # --- Imports & Logging Setup ---
 
 import os
+from pathlib import Path
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
@@ -27,6 +28,8 @@ from aiminer.core.agent_checkpoint import (
     load_agent_checkpoints,
 )
 from aiminer.core.constants import IC_CULL_THRESHOLD
+from aiminer.core.exceptions import SwarmRunFailed
+from aiminer.core.logging_setup import configure_logging
 
 try:
     from aiminer.core.orthogonalization import (
@@ -138,6 +141,9 @@ class PortfolioManager:
         self.strategy_pool = []
         self.n_trials = 0
         self.trial_sharpes: list[float] = []
+        # Populated when no sub-agent could produce an evaluable result.
+        self.failure_reason: str | None = None
+        self.agent_errors: list[str] = []
         self.kwargs = dict(kwargs)
         self.kwargs.setdefault("llm_provider", self.settings.llm_provider)
         self.kwargs.setdefault("llm_model", self.settings.llm_model)
@@ -279,6 +285,45 @@ class PortfolioManager:
                 except (ValueError, TypeError):
                     pass
 
+    def _operator_stop_requested(self) -> bool:
+        """Return True when the API recorded an operator stop for this run.
+
+        The API kills the worker tree, so the in-process cancellation token is
+        never tripped. The run manifest is the only channel that survives the
+        process boundary; reading it lets the manager stop cleanly instead of
+        logging a misleading "execution completed" for a cancelled run.
+        """
+        try:
+            path = Path(self.settings.swarm_run_dir) / f"{self.run_id}.json"
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return bool(payload.get("stop_requested"))
+
+    def _detect_total_failure(self, results_list) -> None:
+        """Flag runs where no sub-agent produced an evaluable result.
+
+        Reporting such a run as `completed` with an empty factor pool hides
+        the underlying failure (bad API key, dead provider, broken data)
+        from the API, the UI and the operator.
+        """
+        if self.cancellation_token.is_cancelled():
+            return
+        if not self.researchers:
+            return
+        errors = list(self.agent_errors)
+        # NOTE: an empty result list is a cancellation/timeout path handled by
+        # the timeout branch above, so only agent-level errors fail the run.
+        if errors and len(errors) >= len(results_list):
+            head = "; ".join(errors[:3])
+            suffix = "" if len(errors) <= 3 else f"; +{len(errors) - 3} more"
+            self.failure_reason = (
+                f"all {len(errors)} sub-agent(s) failed before evaluation: "
+                f"{head}{suffix}"
+            )
+        if self.failure_reason:
+            logger.error(self.failure_reason)
+
     def evaluate_and_combine(self, results_list):
         """Drop weak / correlated factors before they enter the pool."""
         for item in results_list:
@@ -301,8 +346,10 @@ class PortfolioManager:
         threshold = IC_CULL_THRESHOLD
         for res in results_list:
             if res.get("error"):
+                label = str(res.get("role") or "?")[:30]
+                self.agent_errors.append(f"{label}: {res['error']}")
                 logger.warning(
-                    f"[Rejected:error] {res['role'][:30]}... failed with error: {res['error']}"
+                    f"[Rejected:error] {label}... failed with error: {res['error']}"
                 )
                 continue
             if _is_simulated_factor(res):
@@ -888,8 +935,10 @@ class PortfolioManager:
                 if worker_log_queue is not None:
                     try:
                         worker_log_queue.put(None)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug(
+                            f"_run_swarm_impl: ignoring non-fatal failure: {exc}"
+                        )
                 if worker_log_thread is not None:
                     worker_log_thread.join(timeout=2)
                 if worker_log_manager is not None:
@@ -905,16 +954,30 @@ class PortfolioManager:
                 )
                 return self.alpha_pool
 
+            if self._operator_stop_requested():
+                reason = "operator requested stop"
+                logger.warning(
+                    f"Swarm run {self.run_id} cancelled: {reason}; "
+                    "skipping evaluation, crossover and persistence"
+                )
+                self.execution_tracker.cancel_run(self.run_id, reason=reason)
+                return self.alpha_pool
+
             # Manager evaluates all
             all_results = self._recover_checkpoint_results(all_results)
             self.evaluate_and_combine(all_results)
             self.evaluate_strategies()
+
+            self._detect_total_failure(all_results)
 
             # --- Genetic Algorithm Crossover ---
             if len(self.alpha_pool) >= 2:
                 logger.info("=== Manager Genetic Crossover ===")
                 self.run_genetic_crossover()
             # -----------------------------------
+
+            if self.failure_reason:
+                raise SwarmRunFailed(self.failure_reason)
 
             # 3. Final Step: Generate Reports and Persistent Storage
             if self.alpha_pool:
@@ -1004,11 +1067,18 @@ class PortfolioManager:
                     logger.error(f"Portfolio construction failed: {e}")
             # ------------------------------
 
-            logger.info(
-                f"Swarm execution completed. {len(self.alpha_pool)} "
-                f"orthogonal factors found; {len(self.strategy_pool)} "
-                "strategies evaluated."
-            )
+            if self._operator_stop_requested():
+                logger.warning(
+                    f"Swarm run {self.run_id} finished after an operator stop: "
+                    f"{len(self.alpha_pool)} orthogonal factors found; "
+                    f"{len(self.strategy_pool)} strategies evaluated."
+                )
+            else:
+                logger.info(
+                    f"Swarm execution completed. {len(self.alpha_pool)} "
+                    f"orthogonal factors found; {len(self.strategy_pool)} "
+                    "strategies evaluated."
+                )
             if self.cancellation_token.is_cancelled():
                 self.execution_tracker.cancel_run(
                     self.run_id, reason=self.cancellation_token.reason
@@ -1362,6 +1432,9 @@ def main(args=None):
         multiprocessing.set_start_method("spawn", force=True)
     except RuntimeError:
         pass
+    # CLI swarm runs had no file sink at all; honour AIMINER_LOG_LEVEL so the
+    # degradation logs added in this round are actually reachable.
+    configure_logging(build_settings())
 
     parser = argparse.ArgumentParser(
         description="Multi-Agent AI Alpha Miner - Swarm Manager"
