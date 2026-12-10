@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 03:35 - 仓库瘦身：.git 11GB → 40MB（对象打包垃圾回收）
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 收掉队列里唯一剩下的**非破坏性**维护项：回收 `.git` 里 10.88 GiB 的包文件 |
+| 触发来源 | 早前审计发现 `.git` 达 11GB，其中 `size-pack 10.88 GiB`，而跟踪文件只有 ~100MB 量级；当时判断需要重写历史，属破坏性操作而搁置 |
+| 涉及模块 | 仓库维护（无源码改动） |
+| 复现方式 | `du -sh .git` → 11G；`git count-objects -vH` → `size-pack: 10.88 GiB`；`git rev-list --count HEAD` 仅 152 个提交，明显与体积不匹配（大量不可达对象来自历史重写留下的悬空包） |
+| 修改摘要 | 执行 `git gc --prune=now`（修剪不可达对象并重新打包），未改动任何跟踪内容与历史提交 |
+| 验证命令 | `git gc --prune=now --quiet` → `du -sh .git` / `git count-objects -vH`<br>`git fsck --no-dangling --no-progress`<br>`git cat-file -e <commit>` 逐个校验 12 个本轮提交 + 基线 `bc8ed97a6`<br>`git clone --no-local . /tmp/...` 克隆冒烟 + 内容抽查<br>`git status --short`、`pytest tests/unit`、`ruff` |
+| 验证结果 | `.git` **11 GB → 40 MB**（`size-pack` 10.88 GiB → **39.63 MiB**，松散对象 247 → 0）；`git fsck` 干净（exit 0）；历史深度仍 152 个提交，本轮 12 个提交与基线 `bc8ed97a6` 全部可达；本地克隆体积 **158 MB** 且 `src/aiminer/core/logging_setup.py` 等内容完整；工作树 0 变更；`pytest tests/unit` **3580 passed, 1 skipped**；ruff 干净 |
+| 剩余风险 | ① 被回收的是**不可达**对象，若曾期望从悬空提交里找回内容则已不可恢复（这些对象在 gc 前也已不属于任何引用）；② **泄露的网关密钥仍在可达历史**（386b0cba3）中，必须轮换或用 filter-repo 重写历史（需授权） |
+| 下一步 | ① 轮换密钥（用户操作）；② 如确需清除历史中的密钥，用 `git filter-repo` + 备份 + 强制推送协调（破坏性，待确认） |
+
 ### 2026-12-11 03:20 - 安全：移除提交历史里的硬编码网关密钥 + 密钥扫描门禁
 
 | 字段 | 内容 |
