@@ -34,6 +34,12 @@ project_bundle.md
 # Local agent/tooling config
 .claude/
 
+# Bytecode left behind by the pre-`src/` layout (modules now live in src/aiminer/).
+/agents/
+/core/
+/schemas/
+/workflow/
+
 # Frontend artifacts
 frontend/node_modules/
 frontend/dist/
