@@ -82,6 +82,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install maturin
+      - name: Cargo check (fast toolchain-breakage gate)
+        working-directory: polars_plugins
+        run: cargo check --locked
       - name: Build polars plugin
         working-directory: polars_plugins
         run: |

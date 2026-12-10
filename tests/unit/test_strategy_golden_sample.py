@@ -245,3 +245,36 @@ def test_max_positions_truncates_and_normalizes_to_the_budget():
     assert positions.loc[DATES[1], "B"] == pytest.approx(1.0)
     assert positions.loc[DATES[1], "A"] == pytest.approx(0.0)
     assert positions.loc[DATES[1], "C"] == pytest.approx(0.0)
+
+
+def test_cost_basis_switch_aligns_factor_and_strategy_accounting(monkeypatch):
+    """AIMINER_COST_BASIS=per_side doubles the factor-side drag on purpose."""
+    from aiminer.core.alphaeval.market_impact import FixedCostImpactModel
+    from aiminer.core.alphaeval.rq_eval import (
+        RiceQuantEval,
+        _resolve_cost_basis,
+    )
+
+    assert _resolve_cost_basis() == ("round_trip", 1.0)
+    assert _resolve_cost_basis("round_trip") == ("round_trip", 1.0)
+    assert _resolve_cost_basis("per-side") == ("per_side", 2.0)
+    assert _resolve_cost_basis("bogus") == ("round_trip", 1.0)
+
+    monkeypatch.setenv("AIMINER_COST_BASIS", "per_side")
+    evaluator = RiceQuantEval(
+        factor_expressions=["close"], cost_bps=10.0, skip_auth=True
+    )
+    assert evaluator.cost_basis == "per_side"
+    assert evaluator.cost_multiplier == 2.0
+    assert evaluator.impact_model.cost_bps == pytest.approx(20.0)
+
+    # The same flip now costs what the strategy side charges.
+    weights = pd.DataFrame(
+        [[0.5, -0.5], [-0.5, 0.5]], index=DATES[:2], columns=["A", "B"]
+    )
+    drag, _ = evaluator.impact_model.compute_drag(weights_df=weights)
+    assert float(drag.iloc[1]) == pytest.approx(2.0 * 10.0 / 10000.0)
+
+    reference = FixedCostImpactModel(cost_bps=10.0)
+    ref_drag, _ = reference.compute_drag(weights_df=weights)
+    assert float(drag.iloc[1]) == pytest.approx(2 * float(ref_drag.iloc[1]))

@@ -74,6 +74,7 @@ cp .env.example .env
 - **RiceQuant 凭证**：使用米筐线上数据或评估模式时，需配置 `RQ_TOKEN`，或同时配置 `RQ_USER` 与 `RQ_PASS`。
 - **本地向量嵌入**：设置 `USE_LOCAL_EMBEDDING=true` 可改用本地 Sentence-Transformers 模型生成知识库向量，无需调用远端 Embedding 接口。
 - **运行目录**：默认使用仓库根目录下的 `data/`、`results/` 与 `logs/`，可通过 `AIMINER_DATA_DIR`、`AIMINER_RESULTS_DIR`、`AIMINER_LOGS_DIR` 覆盖。
+- **成本口径**：`AIMINER_COST_BPS`（默认 5）对因子回测按**单向换手**计费（等效往返费率）；策略回测按 `commission_bps + slippage_bps` 对**双向换手**计费。要让两者一致，设 `AIMINER_COST_BASIS=per_side` 把因子侧费率按每边解释（拖累 ×2）。
 
 ---
 

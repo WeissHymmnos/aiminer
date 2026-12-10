@@ -1577,9 +1577,18 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
                             [f"[bold red]Swarm failed: {reason}[/bold red]"]
                         )
                     else:
-                        self._append_swarm_log_lines(
-                            ["[bold yellow]Swarm stopped.[/bold yellow]"]
-                        )
+                        if status_info.get("stop_requested"):
+                            self._append_swarm_log_lines(
+                                [
+                                    "[bold yellow]Swarm stopped by operator "
+                                    "(results up to the stop point are kept)."
+                                    "[/bold yellow]"
+                                ]
+                            )
+                        else:
+                            self._append_swarm_log_lines(
+                                ["[bold yellow]Swarm stopped.[/bold yellow]"]
+                            )
                     break
                 await asyncio.sleep(self.swarm_poll_interval)
         except asyncio.CancelledError:
