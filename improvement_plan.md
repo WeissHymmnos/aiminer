@@ -640,7 +640,7 @@ Agent E 落地状态：
 | ✅ 已完成 (2026-12-10) | 角色名 >20 字符被改写成“遗传交叉” | 结果归属错误（池/日志/报告都可能错标）；已改为保留标签、仅 80 字符截断 | 完成 | `tests/unit/test_backend_safety.py` |
 | P1 | `failure_reason` 未在详情页头部展示 | 目前只在 manifest 与日志里，用户需翻日志 | 详情页头部渲染 `failure_reason`（失败态） | `frontend` build + Web manual smoke |
 | ✅ 已完成 (2026-12-10) | 策略回测 golden sample | 新增 `tests/unit/test_strategy_golden_sample.py`（7 例）：截面翻转持仓/日收益/双向换手、成本扣减、`min_holding_days` 延迟离场、NaN 保持持仓、`max_positions` 截断归一、两模块成本口径 2× 关系，全部可手算复核 | 完成 | `tests/unit/test_strategy_golden_sample.py` |
-| P0（需决策） | 成本口径统一 | `StrategyBacktester` 按双向换手 × 每边费率，`RiceQuantEval` 按单向换手 × `cost_bps`；同一笔换手策略侧成本是因子侧的 2 倍（默认参数下约 4 倍） | 二选一：策略侧改为双向总费率(÷2)，或 `AIMINER_COST_BPS` 改为每边费率(×2)；确定后重算 golden baseline | `tests/unit/test_strategy_golden_sample.py` 的 2× 断言 |
+| ✅ 已完成 (2026-12-11) | 成本口径统一（非破坏性开关） | 新增 `AIMINER_COST_BASIS`（`round_trip` 默认 / `per_side` ×2）：`per_side` 下因子侧拖累与策略侧一致，默认行为与历史指标不变；golden sample 新增断言 | 完成 | `tests/unit/test_strategy_golden_sample.py` |
 | ✅ 已完成 (2026-12-10) | Wiki migrate dry-run 误写 vault | `POST /api/wiki/migrate` 的 `dry_run` 原为 query 参数，JSON body 会被忽略并触发真实写盘；已改为 `dry_run` 默认 + `confirm` 显式确认，前端同步 | 完成 | `tests/unit/test_wiki_migrate_safety.py` |
 | ✅ 已完成 (2026-12-10) | 历史池记录角色回填核对 | 只读核对 1895 条池记录：47 条“遗传交叉”全部来自 `agent_crossover`(44)/`agent_crossover_pool`(3)，历史无误标，无需回填 | 完成 | SQL 统计 + agent_id 核对 |
 | P1 | 破坏性端点参数一致性审计 | `/api/admin/reset`、`/api/wiki/migrate`、`/api/backtest` 删除类端点混用 query/body，易出现默认值误触发 | 逐个统一为 body 模型 + `confirm` 门控，并加契约测试 | `tests/unit/test_api_contract.py` |
