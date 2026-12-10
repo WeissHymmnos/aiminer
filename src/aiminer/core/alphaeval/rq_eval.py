@@ -130,6 +130,31 @@ except ImportError:
     plt = None  # type: ignore[assignment]
 
 
+COST_BASES = ("round_trip", "per_side")
+
+
+def _resolve_cost_basis(explicit: Optional[str] = None) -> tuple[str, float]:
+    """Return (basis, multiplier) for the configured cost convention.
+
+    ``round_trip`` (default) keeps the historical behaviour: ``cost_bps`` is a
+    round-trip rate charged on one-way turnover. ``per_side`` treats ``cost_bps``
+    as a per-side rate (multiplier 2), which matches StrategyBacktester's
+    commission+slippage semantics.
+    """
+    raw = (explicit or os.getenv("AIMINER_COST_BASIS") or "").strip().lower()
+    if not raw:
+        return "round_trip", 1.0
+    if raw in {"round_trip", "roundtrip", "round-trip", "one_way"}:
+        return "round_trip", 1.0
+    if raw in {"per_side", "per-side", "perside", "two_way"}:
+        return "per_side", 2.0
+    logger.warning(
+        f"Ignoring AIMINER_COST_BASIS={raw!r}; expected one of "
+        f"{', '.join(COST_BASES)}. Using round_trip."
+    )
+    return "round_trip", 1.0
+
+
 class RiceQuantEval:
     """
     RiceQuant-compatible evaluator with IS/OOS split, layered analysis, and plotting.
@@ -152,6 +177,7 @@ class RiceQuantEval:
         valid_split_date: Optional[str] = None,
         oos_split_date: Optional[str] = None,
         cost_bps: float = 5.0,
+        cost_basis: Optional[str] = None,
         slippage_model: str = "fixed",
         impact_gamma: float = 0.1,
         portfolio_value: float = 1e7,
@@ -173,6 +199,12 @@ class RiceQuantEval:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.cost_bps = float(cost_bps)
+        # `cost_bps` is charged against one-way turnover (Σ|Δw| / 2), i.e. it
+        # behaves like a round-trip rate. StrategyBacktester instead applies its
+        # per-side commission/slippage to two-way turnover. AIMINER_COST_BASIS
+        # lets a deployment align the two: "per_side" doubles the effective rate
+        # so a full book flip costs 2 * gross * bps, like the strategy side.
+        self.cost_basis, self.cost_multiplier = _resolve_cost_basis(cost_basis)
         self.slippage_model_name = str(slippage_model)
         self.impact_gamma = float(impact_gamma)
         self.portfolio_value = float(portfolio_value)
@@ -183,7 +215,7 @@ class RiceQuantEval:
 
             self.impact_model = build_impact_model(
                 self.slippage_model_name,
-                cost_bps=self.cost_bps,
+                cost_bps=self.cost_bps * self.cost_multiplier,
                 impact_gamma=self.impact_gamma,
                 portfolio_value=self.portfolio_value,
             )
