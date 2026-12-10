@@ -26,17 +26,18 @@
 | L5 Frontend build | 改 `frontend/src` 或 API 契约影响前端 | `cd frontend && npm run build` | 构建通过；chunk warning 可记录但不阻塞 |
 | L5 Compose config | 改 Docker/compose/env/default entrypoint | `docker compose config --services` | 默认服务符合预期 |
 | L5 Profile compose | 改 research/tui profile | `docker compose --profile research --profile tui config --services` | profile 服务符合预期 |
-| L6 Manual Web smoke | 改 run lifecycle、WebSocket、history、wiki editor | 手工启动 Web，执行指定路径 | 记录步骤、结果、截图或日志摘要 |
+| L6 Manual Web smoke | 改 run lifecycle、WebSocket、history、wiki editor | `PYTHONPATH=src python scripts/smoke_run_lifecycle.py --local-data-path data/cache/cn_futures_dominant_1d.parquet` | 输出 `SMOKE PASS`：start→logs→stop→delete 全链路通过 |
+| L6 Manual Web smoke (UI) | 改前端 run 控制、图表、wiki 编辑器 | 手工启动 `./start_web.sh`，执行指定路径 | 记录步骤、结果、截图或日志摘要 |
 | L6 External smoke | 改 RiceQuant/Qlib/LLM provider | 使用真实凭证执行最小 run | 成功或记录外部错误，不污染 hermetic 结论 |
 
 ## 模块矩阵
 
 | 模块标签 | 触发条件 | 必跑验证 | 建议追加验证 | 关注点 |
 | --- | --- | --- | --- | --- |
-| `runtime-api` | 修改 `api.py`、run manifest、stop/delete/status/logs、auth、pagination | `pytest -q tests/unit/test_api_contract.py` | `pytest -q tests/unit`；Web manual start/stop/delete | API 重启后状态恢复、活跃进程识别、manifest 原子写入、DELETE 不误删活跃 run |
+| `runtime-api` | 修改 `api.py`、run manifest、stop/delete/status/logs、auth、pagination | `pytest -q tests/unit/test_api_contract.py` | `pytest -q tests/unit`；`python scripts/smoke_run_lifecycle.py` | API 重启后状态恢复、活跃进程识别、manifest 原子写入、DELETE 不误删活跃 run、真实进程 stop 终态 |
 | `swarm-manager` | 修改 `manager.py`、并行执行、全局 timeout、portfolio aggregation | `pytest -q tests/unit/test_manager_strategy_eval.py` | `pytest -q tests/unit/test_agent_workflow_regressions.py tests/unit/test_strategy_correctness.py` | 并发上限、超时取消、负 IC、策略去相关、最佳结果选择 |
 | `agent-workflow` | 修改 `app_workflow/*`、`sub_agent.py`、`agents/eval_agent.py`、`agents/factor_agent.py` | `pytest -q tests/unit/test_agent_workflow_regressions.py` | `pytest -q tests/test_agent_validation.py tests/test_early_stopping.py` | 最佳因子快照、robustness 不覆盖主结果、策略失败隔离 |
-| `strategy-core` | 修改 `core/strategy.py`、策略模板、成本、仓位、rebalance | `pytest -q tests/unit/test_strategy_correctness.py` | `pytest -q tests/integration/test_manual_strategy_runner.py tests/unit/test_manager_strategy_eval.py` | 权重上限、turnover、cost、rebalance、cache/persist ID |
+| `strategy-core` | 修改 `core/strategy.py`、策略模板、成本、仓位、rebalance | `pytest -q tests/unit/test_strategy_correctness.py tests/unit/test_strategy_golden_sample.py` | `pytest -q tests/integration/test_manual_strategy_runner.py tests/unit/test_manager_strategy_eval.py` | 权重上限、turnover、cost、rebalance、cache/persist ID |
 | `manual-runner` | 修改 `core/manual_runner.py`、manual factor/strategy run、cache key、charts | `pytest -q tests/integration/test_manual_strategy_runner.py` | `pytest -q tests/unit/test_api_contract.py tests/test_summary_agent.py` | cache key 完整性、chart paths、history detail、manual API response |
 | `evaluator-rq` | 修改 `core/alphaeval/rq_eval.py`、RiceQuant evaluator、Rank IC | `pytest -q tests/unit/test_rq_eval_metrics.py` | 外部 RiceQuant smoke；`pytest -q tests/test_rq_connection.py -m external` | 日期分组 Rank IC、NaN、小截面、外部认证失败降级 |
 | `local-data` | 修改 `core/local_data.py`、本地 CSV/Parquet layout、market profile | `pytest -q tests/unit/test_local_data.py` | `pytest -q tests/integration/test_manual_strategy_runner.py` | panel 多文件 concat、instrument layout、字段标准化、日期对齐 |
@@ -52,6 +53,9 @@
 | `rust-polars` | 修改 `polars_plugins/*`、Rust expression plugin | `pytest -q tests/test_polars_refactor.py tests/test_polars_ops_extensive.py -m "not external"` | `cd polars_plugins && cargo test`；native wheel build | pandas/polars 数值一致、窗口函数、NaN、表达式解析 |
 | `tauri` | 修改 `src-tauri/*`、sidecar、desktop packaging | `cd src-tauri && cargo check` | Tauri app 手工启动 | sidecar 启动、进程退出、前后端端口、日志 |
 | `docs` | 修改 `README.md`、`instruction.md`、`docs/*`、计划文件 | `git diff --check -- <changed-docs>` | 链接/命令抽样验证 | 文档与真实命令一致，不记录过期路径 |
+| `destructive-api` | 修改 `/api/admin/reset`、`/api/wiki/migrate`、删除类端点、`.trash` 语义 | `pytest -q tests/unit/test_admin_reset_safety.py tests/unit/test_wiki_migrate_safety.py` | 手工 dry-run 一次，确认无文件移动 | 破坏性操作默认只读；真实写盘需 `confirm`（+`reset_token`）；删除只接受 `_safe_segment` 校验过的单 id |
+| `logging` | 修改 `core/logging_setup.py`、日志 sink、降级日志 | `pytest -q tests/unit/test_logging_setup.py` | `AIMINER_LOG_LEVEL=DEBUG` 跑一次目标流程，确认降级可查 | 非法级别告警回退；sink 幂等；文件 sink 与终端级别分离 |
+| `packaging-deps` | 修改 `pyproject.toml` 依赖/extras、任何模块级 `import` 第三方包 | `PYTHONPATH=src python scripts/verify_minimal_install.py`；`pytest -q tests/unit/test_package_layout.py` | CI `backend-minimal-install` job（`pip install -e .` 后跑审计） | 核心模块只能依赖 core deps；optional extra 必须惰性导入 |
 
 ## 常用命令清单
 

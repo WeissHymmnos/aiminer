@@ -158,7 +158,7 @@ $$\text{score} = 0.35 \cdot \text{AnnReturn} + 0.35 \cdot \text{Sharpe} + 0.15 \
 原先集中在单文件中的调度逻辑已按职责拆分为五个协作模块：
 
 - **`src/aiminer/manager.py`（`PortfolioManager`）**：协调任务分发（`dispatch_tasks`）、结果合并（`evaluate_and_combine`）、策略评估（`evaluate_strategies`）与多因子组合权重计算。
-- **`src/aiminer/scheduler.py`**：管理并发工作池。默认使用 `ProcessPoolExecutor`（`spawn` 启动方式）；当运行环境使用本地 GPU Embedding 或跨进程不安全的原生库时，可通过 `--swarm-executor thread` 或环境变量自动降级为线程池，并通过 `_WORKER_LOG_QUEUE` 将子进程日志统一回传至主进程。
+- **`src/aiminer/scheduler.py`**：管理并发工作池。默认使用 `ProcessPoolExecutor`（`spawn` 启动方式）；当运行环境使用本地 GPU Embedding 或跨进程不安全的原生库时，可通过 `--swarm-executor thread`、API 请求体 `{"swarm_executor": "thread"}`（`SwarmConfig` 字段，非法值 422）或环境变量 `AIMINER_SWARM_EXECUTOR` 切换为线程池，并通过 `_WORKER_LOG_QUEUE` 将子进程日志统一回传至主进程。
 - **`src/aiminer/selector.py`**：执行因子入池筛选。首先过滤 `is_simulated=True` 与 `|IC| < IC_CULL_THRESHOLD`（默认 `0.01`）的因子；对 `IC < 0` 的有效因子翻转其收益序列与信号乘子；最后按候选因子综合得分从高到低遍历，计算日收益序列皮尔逊相关系数（或通过 `core/orthogonalization.py` 计算截面正交相关性与增量 IC），剔除与已入池因子相关性超过阈值（默认 `0.7`）的冗余因子。
 - **`src/aiminer/crossover.py`**：当正交化后的因子池中存在至少两个有效父代因子时，构造 `CROSSOVER_ROLE` 提示词，提取父代因子的表达式与优势特征，启动专门的 `AlphaResearcher` 进行遗传杂交，若杂交子代因子通过回测且与父代保持足够差异化，则一并纳入因子池。
 - **`src/aiminer/persistence.py`**：封装 SQLite WAL 模式初始化、表结构自愈迁移（`ALTER TABLE` 补齐缺失列）、`alpha_pool.json` 临时文件原子替换（`_atomic_write_json`），以及基于 `agent_checkpoints` 表的断点恢复（`recover_checkpoint_results`）。
@@ -205,7 +205,7 @@ $$\text{score} = 0.35 \cdot \text{AnnReturn} + 0.35 \cdot \text{Sharpe} + 0.15 \
 | `routers/swarm.py` | `/api/swarm/status`<br>`/api/swarm/runs`<br>`/api/swarm/runs/{run_id}`<br>`/api/swarm/runs/{run_id}/logs`<br>`/api/swarm/runs/{run_id}/stop` | 查询并发运行状态、分页列出历史 Run、启动新 Swarm 子进程、分页读取 JSONL 事件流、执行两阶段停止（`stopping` → `stopped`）及删除已终止 Run |
 | `routers/backtest.py` | `/api/results`<br>`/api/factors/{factor_id}`<br>`/api/charts/{filename}`<br>`/api/reports/{filename}`<br>`/api/backtest/validate`<br>`/api/backtest`<br>`/api/backtest/history`<br>`/api/factors/crossover` | 因子池分页查询、单因子详情与图表/报告读取、手工表达式校验与回测、手工历史管理、触发因子杂交 |
 | `routers/strategy.py` | `/api/strategy/run`<br>`/api/strategy/history`<br>`/api/strategies`<br>`/api/strategies/{strategy_id}`<br>`/api/strategy/charts/{filename}` | 执行手工策略回测、查询策略历史与策略池分页列表、获取单策略持仓与净值详情、读取策略图表 |
-| `routers/wiki.py` | `/api/wiki/index`<br>`/api/wiki/page/{slug}`<br>`/api/wiki/graph`<br>`/api/wiki/lint`<br>`/api/wiki/migrate` | 分页获取 Wiki 索引、读写单页 Markdown、生成节点与边关系图数据、执行格式校验与旧卡片迁移 |
+| `routers/wiki.py` | `/api/wiki/index`<br>`/api/wiki/page/{slug}`<br>`/api/wiki/graph`<br>`/api/wiki/lint`<br>`/api/wiki/migrate` | 分页获取 Wiki 索引、读写单页 Markdown、生成节点与边关系图数据、执行格式校验（报告写入 `data/wiki_vault/.lint/`）、旧卡片迁移。`migrate` 是破坏性操作：请求体 `{"dry_run": false, "confirm": true}` 才真正写盘，其他任何组合（含旧版 query 参数 `dry_run=false`）都按 dry-run 处理 |
 | `routers/admin.py` | `/api/health`<br>`/api/readiness`<br>`/api/admin/reset`<br>`/` (SPA Fallback) | 存活与就绪探针、工作区可逆重置接口、前端静态资源托管与 SPA 路由兜底 |
 | `routers/websocket.py` | `/ws` | 实时广播 Swarm 运行事件流，支持 Query Token 鉴权与心跳保活 |
 
@@ -226,7 +226,14 @@ stateDiagram-v2
     failed --> [*]: DELETE /api/swarm/runs/{id}
 ```
 
-当用户调用停止接口时，若目标进程仍在运行，接口立即将 Manifest 状态更新为 `stopping` 并向进程树发送终止信号，待后台监控线程确认子进程彻底退出后再写入 `stopped`。删除接口同样会先核验进程存活态，拒绝删除仍在运行或处于 `stopping` 中的任务记录。
+当用户调用停止接口时，若目标进程仍在运行，接口先落盘 `stop_requested=true` / `stop_requested_at`，把 Manifest 置为 `stopping`，随后在**后台线程**中终止进程树（SIGTERM → 3s → SIGKILL），HTTP 请求立即返回，不再被逐个等待子进程拖到十几秒。
+
+两条容易踩坑的约定：
+
+- 子进程队列是异步消费的，启动时那条 `{"status": "running"}` 可能在 Stop 之后才被读到。`_apply_status_record()` 对 `stopping`/终态做**粘性保护**，并忽略 `stop_requested` 之后迟到的 `running`；worker 上报的 `completed` 会被改写为 `stopped`，避免被杀的 run 显示为“正常完成”。
+- 因此同一 run 的状态收敛顺序固定为 `running → stopping → stopped`，Manifest 保留 `stop_requested=true` 作为操作痕迹；前端据此把该 run 标注为 `stopped by operator`，与自然跑完的 `stopped` 区分。
+
+删除接口同样会先核验进程存活态，拒绝删除仍在运行或处于 `stopping` 中的任务记录。
 
 ---
 
@@ -319,6 +326,11 @@ SQLite 主数据库位于 `results/alpha_miner.db`（开启 `PRAGMA journal_mode
 - `native`：依赖 `polars_plugins` Rust 原生编译产物的算子一致性与性能测试。
 
 此外，`scripts/test_frontend_playwright.py` 提供基于 Playwright 的前端工作台端到端浏览器自动化测试。
+
+测试环境的两条约定：
+
+- **hermetic 隔离**：`tests/conftest.py` 的 autouse fixture 会清除 shell 中残留的 `AIMINER_*`、各 provider 密钥与 base URL，避免本机环境改变测试结论；确实需要真实环境时设置 `AIMINER_TEST_ALLOW_AMBIENT_ENV=1`。
+- **日志级别**：`AIMINER_LOG_LEVEL`（`TRACE`…`CRITICAL`，非法值告警回退 `INFO`）控制控制台与 API worker 的日志级别，文件 sink 固定记录 `DEBUG`；排查降级路径（如 `*: ignoring non-fatal failure: …`）时改这个变量即可，无需改代码。
 
 ### 7.2 演进与维护检查项
 

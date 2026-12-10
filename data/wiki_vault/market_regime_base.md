@@ -193,3 +193,7 @@ regime_Yield: string   # Rising / Falling
 - [[intraday_liquidity_weighted_return_dispersion_iter3]] — Intraday Liquidity-Weighted Return Dispersion
 - [[cross_sectional_hurst_term_structure_volatility_reversal_iter3]] — Cross-Sectional Hurst-Term Structure Volatility Reversal
 - [[cross_sectional_term_structure_slope_reversal_with_liquidity_filter_iter3]] — Cross-Sectional Term-Structure Slope Reversal with Liquidity Filter
+- [[overnight_intraday_sentiment_gap_reversion_factor__oisg__iter1]] — Overnight-Intraday Sentiment Gap Reversion Factor (OISG)
+- [[volatility_scaled_overnight_information_persistence_versus_intraday_noise_reversal_factor_iter1]] — Volatility-Scaled Overnight Information Persistence versus Intraday Noise Reversal Factor
+- [[vwap_anchored_order_flow_imbalance_persistence_with_impact_adjusted_momentum_iter1]] — VWAP-Anchored Order Flow Imbalance Persistence with Impact-Adjusted Momentum
+- [[overnight_information_absorption_vs_intraday_liquidity_churn_spread__attention_weighted__iter1]] — Overnight Information Absorption vs Intraday Liquidity Churn Spread (Attention-Weighted)
