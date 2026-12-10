@@ -29,30 +29,48 @@ export function CatalogPage() {
   const [direction, setDirection] = useState('to_pool');
 
   useEffect(() => {
+    let controller: AbortController;
     const load = () => {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
       setError(null);
+      setDetail(null);
+      setItems([]);
+      setMessage(null);
       if (id) {
-        deskFetch(`/api/v1/catalog/${id}`)
+        deskFetch(`/api/v1/catalog/${encodeURIComponent(id)}`, { signal })
           .then((r) => {
             if (!r.ok) throw new Error(`catalog ${id} ${r.status}`);
             return r.json();
           })
-          .then((body) => setDetail(body))
-          .catch((err) => setError(String(err)));
+          .then((body) => {
+            if (!signal.aborted) setDetail(body);
+          })
+          .catch((err) => {
+            if (!signal.aborted) setError(String(err));
+          });
         return;
       }
       setDetail(null);
-      deskFetch('/api/v1/catalog')
+      deskFetch('/api/v1/catalog', { signal })
         .then((r) => {
           if (!r.ok) throw new Error(`catalog ${r.status}`);
           return r.json();
         })
-        .then((body) => setItems(body.items || []))
-        .catch((err) => setError(String(err)));
+        .then((body) => {
+          if (!signal.aborted) setItems(body.items || []);
+        })
+        .catch((err) => {
+          if (!signal.aborted) setError(String(err));
+        });
     };
     load();
     window.addEventListener(TOKEN_CHANGED_EVENT, load);
-    return () => window.removeEventListener(TOKEN_CHANGED_EVENT, load);
+    return () => {
+      controller.abort();
+      window.removeEventListener(TOKEN_CHANGED_EVENT, load);
+    };
   }, [id]);
 
   const promote = (event: FormEvent) => {

@@ -9,11 +9,13 @@ export interface Paginated<T> {
 export interface SwarmRunSummary {
   run_id: string;
   status:
-    'starting' | 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
+    'starting' | 'pending' | 'running' | 'stopping' | 'completed' | 'failed' | 'stopped';
   is_active: boolean;
   config: Record<string, any>;
   started_at?: string;
   ended_at?: string;
+  failure_reason?: string | null;
+  stop_requested?: boolean | null;
   result_counts?: {
     factor_count: number;
     strategy_count: number;

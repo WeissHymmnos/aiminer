@@ -5,13 +5,19 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Panel, Group } from 'react-resizable-panels';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { JsonView } from '../components/JsonView';
 import { MetricGrid } from '../components/MetricGrid';
 import { SectionCard } from '../components/SectionCard';
-import { api, getErrorMessage, getRunStatusView } from '../lib/api';
+import {
+  api,
+  buildRestartPayload,
+  getErrorMessage,
+  getRunFailure,
+  getRunStatusView,
+} from '../lib/api';
 import { useSocketFeed } from '../lib/ws';
 
 const LOG_PAGE_SIZE = 200;
@@ -34,6 +40,7 @@ function mergeLogEntries(
 
 export function SwarmRunDetailPage() {
   const { runId = '' } = useParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { events: socketEvents, status: socketStatus } = useSocketFeed();
   const [logOffset, setLogOffset] = useState(0);
@@ -105,6 +112,24 @@ export function SwarmRunDetailPage() {
     },
   });
 
+  const restartMutation = useMutation({
+    mutationFn: (config: Record<string, unknown>) =>
+      api.startRun(buildRestartPayload(config)),
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
+      void queryClient.invalidateQueries({ queryKey: ['swarm-status'] });
+      navigate(`/runs/${data.run_id}`);
+    },
+  });
+  const deleteMutation = useMutation({
+    mutationFn: () => api.deleteRun(runId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
+      void queryClient.invalidateQueries({ queryKey: ['swarm-status'] });
+      navigate('/runs');
+    },
+  });
+
   useEffect(() => {
     setLogOffset(0);
     setLogTailBootstrap(true);
@@ -128,11 +153,12 @@ export function SwarmRunDetailPage() {
   }, [run.data, stopRequested]);
 
   useEffect(() => {
-    if (!logs.data) {
+    if (!logs.data || logs.isPlaceholderData) {
       return;
     }
     setStoredLogs((current) =>
-      mergeLogEntries(logTailBootstrap ? [] : current, logs.data.items ?? []),
+      mergeLogEntries(logTailBootstrap ? [] : current, logs.data.items ?? [])
+        .slice(-500),
     );
     setLogOffset((current) => {
       const nextOffset =
@@ -144,7 +170,7 @@ export function SwarmRunDetailPage() {
     if (logTailBootstrap) {
       setLogTailBootstrap(false);
     }
-  }, [logs.data, logTailBootstrap]);
+  }, [logs.data, logs.isPlaceholderData, logTailBootstrap]);
 
   const liveEvents = useMemo(
     () =>
@@ -162,6 +188,7 @@ export function SwarmRunDetailPage() {
       .slice(-500);
   }, [storedLogs, liveEvents]);
   const runStatus = getRunStatusView(run.data, { stopRequested });
+  const runFailure = getRunFailure(run.data);
   const factorItems = factors.data?.items ?? [];
   const strategyItems = strategies.data?.items ?? [];
   const hasNextFactorPage =
@@ -188,17 +215,41 @@ export function SwarmRunDetailPage() {
       <SectionCard
         title={`Run Detail · ${runId}`}
         actions={
-          <button
-            className="button button-danger"
-            onClick={() => stopMutation.mutate()}
-            disabled={
-              !runStatus.canStop ||
-              stopMutation.isPending ||
-              runStatus.isStopping
-            }
-          >
-            {stopButtonLabel}
-          </button>
+          <div className="button-row">
+            <button
+              className="button button-danger"
+              onClick={() => stopMutation.mutate()}
+              disabled={
+                !runStatus.canStop ||
+                stopMutation.isPending ||
+                runStatus.isStopping
+              }
+            >
+              {stopButtonLabel}
+            </button>
+            <button
+              className="button"
+              onClick={() =>
+                restartMutation.mutate(
+                  (run.data?.config ?? {}) as Record<string, unknown>,
+                )
+              }
+              disabled={
+                !runStatus.showDelete ||
+                restartMutation.isPending ||
+                deleteMutation.isPending
+              }
+            >
+              {restartMutation.isPending ? 'Restarting...' : 'Restart'}
+            </button>
+            <button
+              className="button"
+              onClick={() => deleteMutation.mutate()}
+              disabled={!runStatus.showDelete || deleteMutation.isPending}
+            >
+              {deleteMutation.isPending ? 'Deleting...' : 'Delete Run'}
+            </button>
+          </div>
         }
       >
         {run.isError ? (
@@ -207,6 +258,27 @@ export function SwarmRunDetailPage() {
         {stopMutation.error ? (
           <div className="status-block error">
             {getErrorMessage(stopMutation.error)}
+          </div>
+        ) : null}
+        {restartMutation.error ? (
+          <div className="status-block error">
+            {getErrorMessage(restartMutation.error)}
+          </div>
+        ) : null}
+        {deleteMutation.error ? (
+          <div className="status-block error">
+            {getErrorMessage(deleteMutation.error)}
+          </div>
+        ) : null}
+        {runStatus.operatorStopped ? (
+          <div className="status-block loading">
+            Stopped by operator — results up to the stop point are kept, but the
+            run did not finish its configured iterations.
+          </div>
+        ) : null}
+        {runFailure ? (
+          <div className="status-block error">
+            <strong>Run failed:</strong> {runFailure}
           </div>
         ) : null}
         {runStatus.isStopping ? (

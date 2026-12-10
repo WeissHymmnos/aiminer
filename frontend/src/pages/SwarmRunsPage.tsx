@@ -38,21 +38,24 @@ export function SwarmRunsPage() {
   const [form, setForm] = useState({
     iterations: '30',
     mode: 'ricequant',
-    data_backend: 'ricequant',
-    engine: 'polars',
-    llm_provider: 'kimi',
-    llm_model: 'kimi-k2-turbo-preview',
+    data_backend: 'local',
+    engine: 'pandas',
+    // Empty provider/model/base URL/embedding means "use the server's
+    // settings/.env"; hardcoding a gateway here silently overrides it.
+    llm_provider: '',
+    llm_model: '',
     llm_base_url: '',
     llm_reasoning_effort: '',
-    embedding_provider: 'openai',
+    embedding_provider: '',
     market_mode: 'single',
-    market_profile: 'cn_stock',
-    market_profiles: 'cn_stock,us_stock,futures',
+    market_profile: 'futures',
+    market_profiles: 'futures',
     local_data_path: '',
     local_data_layout: 'auto',
-    market_start: '2015-01-01',
-    market_end: '2020-12-01',
+    market_start: '2018-01-01',
+    market_end: '2024-12-31',
     parallel: true,
+    swarm_executor: '',
     roles: defaultRoles.join('\n'),
   });
   const queryClient = useQueryClient();
@@ -125,6 +128,7 @@ export function SwarmRunsPage() {
       market_start: form.market_start,
       market_end: form.market_end,
       parallel: form.parallel,
+      swarm_executor: form.swarm_executor || null,
       roles: form.roles
         .split('\n')
         .map((item) => item.trim())
@@ -278,6 +282,7 @@ export function SwarmRunsPage() {
             LLM Provider
             <input
               value={form.llm_provider}
+              placeholder="server default (AIMINER_LLM_PROVIDER)"
               onChange={(event) =>
                 setForm({ ...form, llm_provider: event.target.value })
               }
@@ -287,6 +292,7 @@ export function SwarmRunsPage() {
             LLM Model
             <input
               value={form.llm_model}
+              placeholder="server default (AIMINER_LLM_MODEL)"
               onChange={(event) =>
                 setForm({ ...form, llm_model: event.target.value })
               }
@@ -296,6 +302,7 @@ export function SwarmRunsPage() {
             LLM Base URL
             <input
               value={form.llm_base_url}
+              placeholder="provider default"
               onChange={(event) =>
                 setForm({ ...form, llm_base_url: event.target.value })
               }
@@ -320,6 +327,7 @@ export function SwarmRunsPage() {
             Embedding Provider
             <input
               value={form.embedding_provider}
+              placeholder="server default"
               onChange={(event) =>
                 setForm({ ...form, embedding_provider: event.target.value })
               }
@@ -362,6 +370,7 @@ export function SwarmRunsPage() {
             Local Data Path
             <input
               value={form.local_data_path}
+              placeholder="server default (AIMINER_LOCAL_DATA_PATH)"
               onChange={(event) =>
                 setForm({ ...form, local_data_path: event.target.value })
               }
@@ -410,6 +419,25 @@ export function SwarmRunsPage() {
               setForm({ ...form, roles: event.target.value })
             }
           />
+        </label>
+        <label className="field">
+          Executor
+          <select
+            value={form.swarm_executor}
+            title={
+              form.parallel
+                ? 'Worker backend used when Parallel Execution is on'
+                : 'Ignored: Parallel Execution is off, runs are serial'
+            }
+            disabled={!form.parallel}
+            onChange={(event) =>
+              setForm({ ...form, swarm_executor: event.target.value })
+            }
+          >
+            <option value="">server default</option>
+            <option value="process">process</option>
+            <option value="thread">thread</option>
+          </select>
         </label>
         <label className="field-toggle">
           <span>Parallel Execution</span>
@@ -481,7 +509,11 @@ export function SwarmRunsPage() {
                 >
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <strong>{run.run_id}</strong>
-                    <p className="muted">{runStatus.label}</p>
+                    <p className="muted">
+                      {runStatus.operatorStopped
+                        ? 'stopped by operator'
+                        : runStatus.label}
+                    </p>
                   </div>
                   <div className="align-right">
                     <div>{run.result_counts?.factor_count ?? 0} factors</div>

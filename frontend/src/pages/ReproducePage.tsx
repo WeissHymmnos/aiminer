@@ -1,5 +1,6 @@
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { FormEvent, useState } from 'react';
-import { deskFetch } from '../lib/api';
+import { deskRequest, getErrorMessage } from '../lib/api';
 
 type JobBody = {
   id?: string;
@@ -10,49 +11,47 @@ type JobBody = {
 
 export function ReproducePage() {
   const [pdfPath, setPdfPath] = useState('');
-  const [job, setJob] = useState<JobBody | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const reproduce = useMutation({
+    mutationFn: async (path: string) => {
+      const body = await deskRequest<JobBody>('/api/v1/reproduce', {
+        method: 'POST',
+        body: JSON.stringify({ pdf_path: path, sync: false }),
+      });
+      if (!body.id) {
+        throw new Error('reproduce did not return a job id');
+      }
+      return body;
+    },
+  });
+  const jobId = reproduce.data?.id;
+  const jobQuery = useQuery({
+    queryKey: ['reproduce-job', jobId],
+    queryFn: ({ signal }) =>
+      deskRequest<JobBody>(`/api/v1/jobs/${encodeURIComponent(jobId!)}`, {
+        signal,
+      }),
+    enabled: Boolean(jobId),
+    refetchInterval: (query) =>
+      ['running', 'queued'].includes(query.state.data?.status ?? '')
+        ? 1500
+        : false,
+  });
+  const job = jobQuery.data ?? reproduce.data;
+  const requestError = reproduce.error ?? jobQuery.error;
+  const error = requestError
+    ? getErrorMessage(requestError)
+    : job?.status === 'error'
+      ? job.error || 'reproduce failed'
+      : null;
+  const busy =
+    reproduce.isPending ||
+    (!error && ['running', 'queued'].includes(job?.status ?? ''));
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    setError(null);
-    setJob(null);
-    deskFetch('/api/v1/reproduce', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pdf_path: pdfPath, sync: false }),
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error(`reproduce ${r.status}`);
-        return r.json();
-      })
-      .then((body: JobBody) => {
-        setJob(body);
-        const jobId = body.id;
-        if (!jobId) {
-          setError('reproduce did not return a job id');
-          return;
-        }
-        const tick = () => {
-          deskFetch(`/api/v1/jobs/${jobId}`)
-            .then((r) => {
-              if (!r.ok) throw new Error(`job ${r.status}`);
-              return r.json();
-            })
-            .then((next: JobBody) => {
-              setJob(next);
-              if (next.status === 'error') {
-                setError(String(next.error || 'reproduce failed'));
-              }
-              if (next.status === 'running' || next.status === 'queued') {
-                window.setTimeout(tick, 1500);
-              }
-            })
-            .catch((err) => setError(String(err)));
-        };
-        tick();
-      })
-      .catch((err) => setError(String(err)));
+    if (!busy && pdfPath.trim()) {
+      reproduce.mutate(pdfPath.trim());
+    }
   };
 
   const resultStatus = job?.result?.status;
@@ -74,8 +73,8 @@ export function ReproducePage() {
             placeholder="/path/to/report.pdf"
           />
         </label>
-        <button className="button" type="submit">
-          Reproduce
+        <button className="button" type="submit" disabled={busy || !pdfPath.trim()}>
+          {busy ? 'Reproducing…' : 'Reproduce'}
         </button>
       </form>
       {error ? <div className="status-block error">{error}</div> : null}

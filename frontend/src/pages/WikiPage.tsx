@@ -9,24 +9,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Panel, Group } from 'react-resizable-panels';
-import { CodeEditor } from '../components/CodeEditor';
+import { CodeEditorLazy } from '../components/CodeEditorLazy';
 import { JsonView } from '../components/JsonView';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { SectionCard } from '../components/SectionCard';
 import { api, getErrorMessage } from '../lib/api';
 import type { WikiGraphEdge, WikiGraphNode } from '../types';
+import { remarkWikiLinks, transformWikiUrl } from '../lib/wikiLinks';
+import { getWikiGraphData, getWikiGraphLabel } from '../lib/wikiGraph';
 
 type Mode = 'global' | 'local';
 type OperationResult = {
   label: string;
   payload: unknown;
-};
-type MarkdownNode = {
-  type: string;
-  value?: string;
-  url?: string;
-  title?: string | null;
-  children?: MarkdownNode[];
 };
 type WikiDirtyWindow = Window & {
   __aiminerConfirmWikiDiscard?: () => boolean;
@@ -90,66 +85,6 @@ function parseFrontmatter(text: string) {
   }
 
   return { metadata, content: match[2] };
-}
-
-function normalizeWikiLinkTarget(value: string) {
-  return value.trim().replace(/\.md$/i, '').replace(/^\/+/, '');
-}
-
-function splitWikiLinks(value: string) {
-  const nodes: MarkdownNode[] = [];
-  const regex = /\[\[([^\]\n]+)\]\]/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(value))) {
-    const [raw, inner] = match;
-    const [targetText, labelText] = inner.split('|');
-    const target = normalizeWikiLinkTarget(targetText ?? '');
-    if (!target) {
-      continue;
-    }
-    if (match.index > lastIndex) {
-      nodes.push({ type: 'text', value: value.slice(lastIndex, match.index) });
-    }
-    nodes.push({
-      type: 'link',
-      url: `wiki:${encodeURIComponent(target)}`,
-      title: null,
-      children: [
-        { type: 'text', value: (labelText ?? target).trim() || target },
-      ],
-    });
-    lastIndex = match.index + raw.length;
-  }
-
-  if (!nodes.length) {
-    return null;
-  }
-  if (lastIndex < value.length) {
-    nodes.push({ type: 'text', value: value.slice(lastIndex) });
-  }
-  return nodes;
-}
-
-function transformWikiLinks(node: MarkdownNode) {
-  if (!node.children?.length) {
-    return;
-  }
-  const nextChildren: MarkdownNode[] = [];
-  for (const child of node.children) {
-    if (child.type === 'text' && typeof child.value === 'string') {
-      nextChildren.push(...(splitWikiLinks(child.value) ?? [child]));
-      continue;
-    }
-    transformWikiLinks(child);
-    nextChildren.push(child);
-  }
-  node.children = nextChildren;
-}
-
-function remarkWikiLinks() {
-  return (tree: MarkdownNode) => transformWikiLinks(tree);
 }
 
 export function WikiPage() {
@@ -230,7 +165,7 @@ export function WikiPage() {
   }
 
   useEffect(() => {
-    if (!page.data || !slug) {
+    if (page.data === undefined || !slug) {
       return;
     }
     if (!isEditing || loadedSlug !== slug) {
@@ -269,11 +204,14 @@ export function WikiPage() {
       nextSlug: string;
       content: string;
     }) => api.updateWikiPage(nextSlug, content),
-    onSuccess: (payload) => {
+    onSuccess: (payload, { nextSlug, content }) => {
       setErrorMessage('');
-      setIsEditing(false);
+      queryClient.setQueryData(['wiki-page', nextSlug], content);
+      if (nextSlug === slug) {
+        setIsEditing(false);
+      }
       setOperationResult({ label: 'Save Result', payload });
-      void queryClient.invalidateQueries({ queryKey: ['wiki-page', slug] });
+      void queryClient.invalidateQueries({ queryKey: ['wiki-page', nextSlug] });
       void queryClient.invalidateQueries({ queryKey: ['wiki-index'] });
       void queryClient.invalidateQueries({ queryKey: ['wiki-graph'] });
     },
@@ -309,39 +247,10 @@ export function WikiPage() {
     [page.data],
   );
 
-  const graphData = useMemo(() => {
-    const nodes = graph.data?.nodes ?? [];
-    const edges = graph.data?.edges ?? [];
-
-    const getId = (value: string | WikiGraphNode) =>
-      typeof value === 'object' && value !== null
-        ? value.slug || value.id
-        : value;
-
-    if (mode === 'global' || !slug) {
-      return { nodes, links: edges };
-    }
-
-    const allowed = new Set<string>([slug]);
-    for (const edge of edges) {
-      const sourceId = getId(edge.source);
-      const targetId = getId(edge.target);
-      if (sourceId === slug) {
-        allowed.add(targetId);
-      }
-      if (targetId === slug) {
-        allowed.add(sourceId);
-      }
-    }
-
-    return {
-      nodes: nodes.filter((node) => allowed.has(node.slug)),
-      links: edges.filter(
-        (edge) =>
-          allowed.has(getId(edge.source)) && allowed.has(getId(edge.target)),
-      ),
-    };
-  }, [graph.data, mode, slug]);
+  const graphData = useMemo(
+    () => getWikiGraphData(graph.data, mode === 'local' ? slug ?? undefined : undefined),
+    [graph.data, mode, slug],
+  );
 
   const busy =
     saveMutation.isPending ||
@@ -512,9 +421,10 @@ export function WikiPage() {
                   Editing raw markdown with frontmatter. Save writes back to the
                   wiki vault file directly.
                 </p>
-                <CodeEditor
+                <CodeEditorLazy
                   value={draftText}
                   onChange={setDraftText}
+                  readOnly={saveMutation.isPending}
                   language="markdown"
                   height="100%"
                 />
@@ -558,6 +468,7 @@ export function WikiPage() {
                   ) : null}
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm, remarkWikiLinks]}
+                    urlTransform={transformWikiUrl}
                     components={{
                       a: ({ href, children, ...props }) => {
                         if (href?.startsWith('wiki:')) {
@@ -636,7 +547,7 @@ export function WikiPage() {
               height={dimensions.height}
               nodeLabel={(node) => {
                 const typedNode = node as WikiGraphNode;
-                return `${typedNode.title}\n${typedNode.type}\n${typedNode.status}`;
+                return getWikiGraphLabel(typedNode);
               }}
               nodeCanvasObject={(node, ctx, scale) => {
                 const typedNode = node as WikiGraphNode;

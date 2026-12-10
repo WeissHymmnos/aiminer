@@ -3,6 +3,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
   TOKEN_CHANGED_EVENT,
+  TOKEN_STORAGE_KEY,
   getStoredToken,
   setStoredToken,
 } from '../lib/api';
@@ -31,10 +32,20 @@ export function Layout() {
   useEffect(() => {
     const onTokenChanged = () => {
       setToken(getStoredToken());
-      void queryClient.invalidateQueries();
+      // Discard results fetched with the old identity before fetching again.
+      void queryClient.resetQueries();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === TOKEN_STORAGE_KEY || event.key === null) {
+        window.dispatchEvent(new Event(TOKEN_CHANGED_EVENT));
+      }
     };
     window.addEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
-    return () => window.removeEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(TOKEN_CHANGED_EVENT, onTokenChanged);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [queryClient]);
 
   const confirmNavigation = (event: MouseEvent<HTMLAnchorElement>) => {

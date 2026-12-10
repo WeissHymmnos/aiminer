@@ -224,6 +224,13 @@ select {
   background: var(--ctp-surface2);
 }
 
+.button-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 .button.active {
   background: var(--ctp-peach);
   color: var(--ctp-crust);
@@ -267,6 +274,13 @@ select {
   gap: 8px;
   overflow-y: auto;
   flex: 1;
+}
+
+/* Long result lists (thousands of rows) stay in the DOM for searchability but
+   skip layout/paint while off-screen. */
+.list > .list-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
 }
 
 .list-row {
