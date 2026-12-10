@@ -22,6 +22,7 @@ Python from slipping through validation.
 from __future__ import annotations
 
 import ast
+import math
 import re
 
 __all__ = [
@@ -37,6 +38,19 @@ _MAX_CONST_POW_EXPONENT = 64
 
 _FIELD_RE = re.compile(r"\$(\w+)")
 _FIELD_PREFIX = "FIELD__"
+_PERIOD_ARGUMENTS = {
+    **dict.fromkeys(
+        (
+            "Ref", "Delta", "Mean", "Std", "Median", "Sum", "EMA",
+            "Count", "WMA", "Ts_Rank", "Ts_Max", "Ts_Min", "Ts_ArgMax",
+            "Ts_ArgMin", "Ts_Percentile", "Var", "Skew", "Kurt", "Mad",
+        ),
+        1,
+    ),
+    "Corr": 2,
+    "Correlation": 2,
+    "Cov": 2,
+}
 
 _ALLOWED_BINOPS = (
     ast.Add,
@@ -128,6 +142,7 @@ def validate_factor_expression(expression: str) -> None:
                     f"Field '${node.func.id[len(_FIELD_PREFIX) :]}' "
                     "cannot be called like a function."
                 )
+            _check_period_argument(node)
         elif isinstance(node, ast.Name):
             if node.id.startswith("_"):
                 raise ExpressionValidationError(
@@ -183,6 +198,33 @@ def _check_pow_exponent(exponent: ast.AST) -> None:
         raise ExpressionValidationError(
             "Constant exponent must be a literal number with absolute value "
             f"<= {_MAX_CONST_POW_EXPONENT}."
+        )
+
+
+def _check_period_argument(node: ast.Call) -> None:
+    """Prevent future offsets and periods inferred from future observations."""
+    operator = node.func.id
+    position = _PERIOD_ARGUMENTS.get(operator)
+    if position is None:
+        return
+    argument = (
+        node.args[position]
+        if len(node.args) > position
+        else next((kw.value for kw in node.keywords if kw.arg == "n"), None)
+    )
+    if argument is None:
+        return  # Optional windows and missing arguments are engine concerns.
+    value = _literal_number(argument)
+    minimum = 0 if operator in {"Ref", "Delta"} else 1
+    if (
+        value is None
+        or not math.isfinite(value)
+        or value < minimum
+        or value != int(value)
+    ):
+        raise ExpressionValidationError(
+            f"{operator} period must be a constant integer >= {minimum}; "
+            "future offsets and data-dependent periods are forbidden."
         )
 
 

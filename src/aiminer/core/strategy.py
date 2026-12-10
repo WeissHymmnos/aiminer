@@ -36,6 +36,12 @@ class StrategyConfig(BaseModel):
     max_positions: Optional[int] = Field(default=None, ge=1)
     max_weight_per_position: float = Field(default=0.1, gt=0, le=1.0)
     min_holding_days: int = Field(default=1, ge=1)
+    # Per-side costs (bps of traded notional). `StrategyBacktester` charges
+    # `(|Δw|.sum()) * (commission_bps + slippage_bps) / 1e4`, i.e. the rate is
+    # applied to the *two-way* notional, so a full book flip costs
+    # `2 * gross * rate`. This differs from `RiceQuantEval.cost_bps`, which is
+    # applied to one-way turnover (`Σ|Δw| / 2`); see the note on
+    # `StrategyBacktester.run` before changing either side.
     commission_bps: float = Field(default=5.0, ge=0)
     slippage_bps: float = Field(default=5.0, ge=0)
     market: str = "000300.XSHG"
@@ -259,7 +265,9 @@ def compute_period_metrics(
             else 0.0
         )
         max_dd = (
-            float((cum / cum.cummax() - 1.0).min()) if not cum.empty else 0.0
+            float((cum / cum.cummax().clip(lower=1.0) - 1.0).min())
+            if not cum.empty
+            else 0.0
         )
         return {
             "return": float(cum.iloc[-1] - 1.0),
@@ -392,13 +400,17 @@ class StrategyBacktester:
             else self._build_time_series_positions(signal_df)
         )
         positions, trade_stats = self._apply_rebalance_and_constraints(desired)
-        turnover = (
-            positions.diff()
-            .abs()
-            .sum(axis=1)
-            .fillna(positions.abs().sum(axis=1))
+        # Start from cash: diff().sum() would silently turn the first NaN
+        # row into zero and omit the initial purchase costs.
+        turnover = positions.sub(positions.shift(1).fillna(0.0)).abs().sum(
+            axis=1
         )
         gross_returns = (positions * label_df).sum(axis=1)
+        # `turnover` above is two-way (Σ|Δw|), so a full flip costs
+        # 2 * gross * cost_rate. RiceQuantEval charges cost_bps against
+        # one-way turnover (Σ|Δw| / 2) instead; the two modules therefore
+        # price the same trades differently unless the rates are scaled.
+        # Changing this is a product decision (see improvement_plan.md).
         cost_rate = (
             self.config.commission_bps + self.config.slippage_bps
         ) / 10000.0
@@ -414,7 +426,9 @@ class StrategyBacktester:
                 * np.sqrt(TRADING_DAYS_PER_YEAR)
             )
         max_dd = (
-            float((cumulative / cumulative.cummax() - 1.0).min())
+            float(
+                (cumulative / cumulative.cummax().clip(lower=1.0) - 1.0).min()
+            )
             if not cumulative.empty
             else 0.0
         )
@@ -581,10 +595,15 @@ class StrategyBacktester:
         for col in signal_df.columns:
             current = 0.0
             held = 0
-            series = signal_df[col].fillna(0.0)
+            series = signal_df[col]
             for idx, value in series.items():
                 desired = current
-                if cfg.direction == "long_flat":
+                if pd.isna(value):
+                    # A missing observation is not a zero-valued sell signal.
+                    positions.at[idx, col] = current
+                    held += int(current != 0.0)
+                    continue
+                if cfg.direction in {"long_flat", "long_only"}:
                     if (
                         cfg.long_threshold is not None
                         and value >= cfg.long_threshold
@@ -594,7 +613,8 @@ class StrategyBacktester:
                         cfg.exit_threshold is not None
                         and value <= cfg.exit_threshold
                     ) or (
-                        cfg.long_threshold is not None
+                        cfg.exit_threshold is None
+                        and cfg.long_threshold is not None
                         and value < cfg.long_threshold
                     ):
                         desired = 0.0
@@ -619,13 +639,6 @@ class StrategyBacktester:
                             desired = 0.0
                         if current < 0 and value > cfg.exit_threshold:
                             desired = 0.0
-                else:
-                    if (
-                        cfg.long_threshold is not None
-                        and value >= cfg.long_threshold
-                    ):
-                        desired = 1.0
-
                 if (
                     desired != current
                     and current != 0.0
@@ -641,7 +654,7 @@ class StrategyBacktester:
 
         if cfg.max_positions:
             ranked = (
-                signal_df.where(positions != 0.0)
+                signal_df.ffill().where(positions != 0.0)
                 .abs()
                 .rank(axis=1, ascending=False, method="first")
             )
@@ -669,33 +682,50 @@ class StrategyBacktester:
                 if bool(rebalance.iloc[pos])
                 else prev.copy()
             )
+            locked = pd.Series(
+                {
+                    col: prev[col] != 0.0
+                    and holding_days[col] < cfg.min_holding_days
+                    for col in candidate.index
+                }
+            )
+            candidate.loc[locked] = prev.loc[locked]
             if cfg.max_positions:
-                non_zero = candidate[candidate != 0.0]
-                if len(non_zero) > cfg.max_positions:
+                non_zero = candidate[(candidate != 0.0) & ~locked]
+                available_slots = max(
+                    0, cfg.max_positions - int(locked.sum())
+                )
+                if len(non_zero) > available_slots:
                     keep = (
                         non_zero.abs()
                         .sort_values(ascending=False)
-                        .head(cfg.max_positions)
+                        .head(available_slots)
                         .index
                     )
-                    candidate.loc[~candidate.index.isin(keep)] = 0.0
+                    candidate.loc[~locked & ~candidate.index.isin(keep)] = 0.0
+
+            # Preserve locked holdings while assigning the remaining budget.
+            # Normalizing the entire row would resize the locked positions.
+            free = candidate.loc[~locked]
+            free_gross = float(free.abs().sum())
+            if bool(rebalance.iloc[pos]) and free_gross > 1e-12:
+                budget = max(
+                    0.0, 1.0 - float(candidate.loc[locked].abs().sum())
+                )
+                candidate.loc[~locked] = (free * (budget / free_gross)).clip(
+                    lower=-cfg.max_weight_per_position,
+                    upper=cfg.max_weight_per_position,
+                )
             for col in candidate.index:
-                if prev[col] != 0.0:
-                    holding_days[col] += 1
-                if (
-                    candidate[col] != prev[col]
-                    and prev[col] != 0.0
-                    and holding_days[col] < cfg.min_holding_days
-                ):
-                    candidate[col] = prev[col]
-                elif candidate[col] != prev[col] and prev[col] != 0.0:
+                same_side = candidate[col] * prev[col] > 0.0
+                if prev[col] != 0.0 and not same_side:
                     holding_lengths.append(holding_days[col])
+                if candidate[col] == 0.0:
                     holding_days[col] = 0
-                elif candidate[col] != 0.0 and prev[col] == 0.0:
+                elif same_side:
+                    holding_days[col] += 1
+                else:
                     holding_days[col] = 1
-            candidate = _normalize_positions(
-                candidate, cfg.max_weight_per_position
-            )
             positions.loc[dt] = candidate
             prev = candidate
         return positions.fillna(0.0), {"holding_lengths": holding_lengths}

@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from loguru import logger
 import numpy as np
 import pandas as pd
 
@@ -56,8 +57,10 @@ def _json_safe(value: Any) -> Any:
     if hasattr(value, "isoformat"):
         try:
             return value.isoformat()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"_json_safe: ignoring non-fatal failure: {exc}"
+            )
     return value
 
 

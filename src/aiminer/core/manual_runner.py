@@ -14,11 +14,8 @@ from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-# Headless matplotlib backend — required whenever this module is imported
-# by a server process (uvicorn, Textual worker thread) that has no GUI.
-import matplotlib
+from loguru import logger
 
-matplotlib.use("Agg")
 from aiminer.core.settings import build_settings
 
 
@@ -44,6 +41,20 @@ def _chart_dir() -> Path:
 
 def _db_path() -> Path:
     return _settings().db_path
+
+
+def _pyplot():
+    """Return pyplot with the headless Agg backend forced.
+
+    matplotlib is an optional extra (used only for chart rendering), so it is
+    imported lazily: importing this module must not require it.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+
+    return plt
 
 
 # ---------------------------------------------------------------
@@ -314,7 +325,7 @@ def save_equity_curve(returns_series, job_id: str) -> Optional[str]:
         return None
     if hasattr(returns_series, "empty") and returns_series.empty:
         return None
-    import matplotlib.pyplot as plt
+    plt = _pyplot()
 
     chart_dir = _chart_dir()
     chart_dir.mkdir(parents=True, exist_ok=True)
@@ -335,7 +346,7 @@ def save_turnover_curve(turnover_series, job_id: str) -> Optional[str]:
         return None
     if hasattr(turnover_series, "empty") and turnover_series.empty:
         return None
-    import matplotlib.pyplot as plt
+    plt = _pyplot()
 
     chart_dir = _chart_dir()
     chart_dir.mkdir(parents=True, exist_ok=True)
@@ -388,8 +399,10 @@ def run_manual_backtest(
         if progress_cb is not None:
             try:
                 progress_cb(stage, message)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    f"emit: ignoring non-fatal failure: {exc}"
+                )
 
     job_id = job_id_for(
         expression,
@@ -518,8 +531,10 @@ def run_manual_strategy_backtest(
         if progress_cb is not None:
             try:
                 progress_cb(stage, message)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    f"emit: ignoring non-fatal failure: {exc}"
+                )
 
     cfg = (
         strategy_config

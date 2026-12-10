@@ -55,7 +55,7 @@ def test_fixed_cost_impact_model():
     drag, cost_matrix = model.compute_drag(weights, raw, label)
 
     assert len(drag) == len(weights)
-    assert drag.iloc[0] == 0.0  # Day 0 diff is 0
+    assert np.isclose(drag.iloc[0], 0.0005)  # Opening from cash is charged.
     # Day 1: A changes 1.0, B changes 1.0 -> sum(|dw|) = 2.0 -> turnover = 1.0
     # drag = 1.0 * 10 / 10000 = 0.001
     assert np.isclose(drag.iloc[1], 0.001)
@@ -201,3 +201,33 @@ def test_market_impact_zero_volume_illiquid_asset():
     assert len(drag) == 2
     assert not drag.isna().any()
     assert np.isfinite(drag.iloc[1])
+
+
+def test_adv_does_not_backfill_future_liquidity():
+    dates = pd.date_range("2024-01-01", periods=4)
+    weights = pd.DataFrame({"A": [0.2, 0.4, 0.2, 0.4]}, index=dates)
+    raw = pd.DataFrame(
+        {"total_turnover": [np.nan, np.nan, 1e6, 1e6]},
+        index=pd.MultiIndex.from_product(
+            [dates, ["A"]], names=["datetime", "instrument"]
+        ),
+    )
+    model = SquareRootImpactModel(portfolio_value=1e6)
+    original, _ = model.compute_drag(weights, raw)
+    raw.iloc[2:, 0] = 1e9
+    changed, _ = model.compute_drag(weights, raw)
+
+    pd.testing.assert_series_equal(original.iloc[:2], changed.iloc[:2])
+
+
+def test_forward_labels_do_not_affect_same_day_impact():
+    dates = pd.date_range("2024-01-01", periods=4)
+    weights = pd.DataFrame({"A": [0.2, 0.4, 0.2, 0.4]}, index=dates)
+    labels = pd.DataFrame({"A": [0.01, -0.01, 0.02, 0.01]}, index=dates)
+    model = SquareRootImpactModel(portfolio_value=1e6)
+    original, _ = model.compute_drag(weights, label_df=labels)
+    labels.iloc[2:, 0] = 10.0
+    changed, _ = model.compute_drag(weights, label_df=labels)
+
+    pd.testing.assert_series_equal(original.iloc[:3], changed.iloc[:3])
+    assert original.iloc[3] != changed.iloc[3]

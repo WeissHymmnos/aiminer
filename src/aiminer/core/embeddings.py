@@ -51,6 +51,29 @@ EMBEDDING_API_DEFAULTS: dict[str, dict[str, str]] = {
 }
 
 
+def resolve_embedding_device(use_gpu: bool = False) -> str:
+    """Return ``"cuda"`` only when a GPU really is usable.
+
+    ``use_gpu`` is user configuration: requesting it on a CPU-only host must
+    degrade to ``"cpu"`` instead of failing while loading the model.
+    """
+    if not use_gpu:
+        return "cpu"
+    try:
+        import torch
+    except Exception:
+        logger.warning("use_gpu requested but torch is unavailable; using cpu")
+        return "cpu"
+    try:
+        available = bool(torch.cuda.is_available())
+    except Exception:
+        available = False
+    if not available:
+        logger.warning("use_gpu requested but CUDA is unavailable; using cpu")
+        return "cpu"
+    return "cuda"
+
+
 def _use_forced_local(embedding_provider: str | None) -> bool:
     if (embedding_provider or "").strip().lower() == "local":
         return True

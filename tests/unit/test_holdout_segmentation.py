@@ -69,6 +69,19 @@ def test_segment_stats_computation():
     assert stats["sharpe"] is not None
 
 
+def test_segment_drawdowns_include_initial_losses():
+    dates = pd.date_range("2024-01-01", periods=2)
+    ic = pd.Series(0.1, index=dates)
+    returns = pd.Series([-0.1, 0.0], index=dates)
+
+    stats = segment_stats(
+        ic, ic, returns, None, None, gross_daily_returns=returns
+    )
+
+    assert stats["max_dd"] == pytest.approx(-0.1)
+    assert stats["gross_max_dd"] == pytest.approx(-0.1)
+
+
 def test_eval_agent_holdout_isolation():
     """Verify that agent-facing metrics contain only train IC, and holdout is kept separate."""
     evaluator = MagicMock()

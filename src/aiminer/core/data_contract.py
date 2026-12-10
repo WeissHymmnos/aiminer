@@ -127,7 +127,8 @@ class DataContractValidator:
     ) -> list[dict[str, Any]]:
         """Detect gaps in trading dates exceeding normal weekend limits."""
         dt_series = (
-            pd.Series(pd.to_datetime(dates))
+            pd.Series(pd.to_datetime(dates, errors="coerce"))
+            .dropna()
             .drop_duplicates()
             .sort_values()
             .reset_index(drop=True)
@@ -136,7 +137,9 @@ class DataContractValidator:
             return []
 
         diffs = dt_series.diff()
-        suspicious = diffs[diffs > pd.Timedelta(days=max_allowed_gap_days)]
+        suspicious = diffs[
+            diffs.dt.total_seconds() > float(max_allowed_gap_days) * 86400.0
+        ]
         gaps = []
         for idx, gap in suspicious.items():
             start_date = dt_series.loc[idx - 1] if (idx - 1) >= 0 else None

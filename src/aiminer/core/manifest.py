@@ -14,6 +14,8 @@ import sys
 from typing import Any, Dict, Optional
 import uuid
 
+from loguru import logger
+
 from aiminer.core.exceptions import ManifestError
 
 
@@ -40,8 +42,10 @@ def _get_git_info(repo_dir: Optional[Path | str] = None) -> Dict[str, Any]:
         )
         if res.returncode == 0:
             git_info["commit"] = res.stdout.strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            f"_get_git_info: ignoring non-fatal failure: {exc}"
+        )
 
     try:
         res = subprocess.run(
@@ -53,8 +57,10 @@ def _get_git_info(repo_dir: Optional[Path | str] = None) -> Dict[str, Any]:
         )
         if res.returncode == 0:
             git_info["branch"] = res.stdout.strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            f"_get_git_info: ignoring non-fatal failure: {exc}"
+        )
 
     try:
         res = subprocess.run(
@@ -66,8 +72,10 @@ def _get_git_info(repo_dir: Optional[Path | str] = None) -> Dict[str, Any]:
         )
         if res.returncode == 0:
             git_info["is_dirty"] = bool(res.stdout.strip())
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            f"_get_git_info: ignoring non-fatal failure: {exc}"
+        )
 
     return git_info
 
@@ -92,8 +100,10 @@ def _get_hardware_and_env() -> Dict[str, Any]:
         import psutil
 
         env_info["memory_total_bytes"] = psutil.virtual_memory().total
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            f"_get_hardware_and_env: ignoring non-fatal failure: {exc}"
+        )
 
     try:
         import torch
@@ -106,8 +116,10 @@ def _get_hardware_and_env() -> Dict[str, Any]:
             env_info["cuda_device_count"] = torch.cuda.device_count()
             if env_info["cuda_device_count"] > 0:
                 env_info["gpu_name"] = torch.cuda.get_device_name(0)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(
+            f"_get_hardware_and_env: ignoring non-fatal failure: {exc}"
+        )
 
     return env_info
 

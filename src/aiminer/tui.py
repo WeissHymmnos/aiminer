@@ -1,17 +1,21 @@
 # --- Imports & Configuration ---
+import argparse
 import asyncio
 import json
 import multiprocessing
 import os
+from pathlib import Path
 import shlex
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from loguru import logger
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.widgets import (
@@ -47,8 +51,37 @@ def _db_connect(path: str):
 
 
 # --- Main Application Class ---
+def resolve_tui_css_path() -> str | None:
+    """Locate the Textual stylesheet for the TUI.
+
+    The stylesheet ships inside the package; a repository checkout or an
+    explicit ``AIMINER_TUI_CSS`` override may point elsewhere. Returning
+    ``None`` lets the TUI start with Textual's default theme instead of
+    crashing when the file is missing.
+    """
+    override = os.getenv("AIMINER_TUI_CSS")
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_file():
+            return str(candidate)
+        print(
+            f"warning: AIMINER_TUI_CSS={override!r} does not exist; "
+            "falling back to the bundled stylesheet",
+            file=sys.stderr,
+        )
+    here = Path(__file__).resolve()
+    candidates = [
+        here.with_name("tui.tcss"),
+        here.parents[2] / "tui.tcss" if len(here.parents) > 2 else here,
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 class TUIApp(App):
-    CSS_PATH = "tui.tcss"
+    CSS_PATH = resolve_tui_css_path()
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("e", "edit_code", "Edit code (Nvim)"),
@@ -901,8 +934,10 @@ class TUIApp(App):
             )
             try:
                 self.notify(message, severity="error")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    f"show_editor_error: ignoring non-fatal failure: {exc}"
+                )
 
         # Suspend TUI, open the configured editor.
         with tempfile.NamedTemporaryFile(
@@ -1575,8 +1610,10 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
             btn_stop = self.query_one("#btn-swarm-stop", Button)
             btn_stop.disabled = True
             btn_stop.label = "Stopping..."
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"_stop_swarm: ignoring non-fatal failure: {exc}"
+            )
         self._append_swarm_log_lines(
             [
                 "[bold yellow]Stopping Swarm. Keeping polling active until the API reports completed, failed, or stopped.[/bold yellow]"
@@ -1600,8 +1637,10 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
                 btn_stop = self.query_one("#btn-swarm-stop", Button)
                 btn_stop.disabled = False
                 btn_stop.label = "Stop Swarm"
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    f"_stop_swarm: ignoring non-fatal failure: {exc}"
+                )
 
     def _finish_swarm(self, from_poll_task: bool = False) -> None:
         if self.swarm_poll_task and not self.swarm_poll_task.done():
@@ -1618,8 +1657,10 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
             btn_start.disabled = False
             btn_stop.disabled = True
             btn_stop.label = "Stop Swarm"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(
+                f"_finish_swarm: ignoring non-fatal failure: {exc}"
+            )
 
     async def _quit_after_optional_stop(self) -> None:
         if self.swarm_running:
@@ -1659,6 +1700,12 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
 
 # --- Entry Point ---
 def main():
+    parser = argparse.ArgumentParser(
+        prog="aiminer-tui",
+        description=("Textual terminal UI for AI Alpha Miner. Exits with the "
+                     "application when the UI is closed."),
+    )
+    parser.parse_args()
     multiprocessing.set_start_method("spawn", force=True)
     app = TUIApp()
     app.run()

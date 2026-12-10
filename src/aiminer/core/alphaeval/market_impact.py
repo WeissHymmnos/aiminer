@@ -26,7 +26,14 @@ class MarketImpactModel(ABC):
 
 
 class FixedCostImpactModel(MarketImpactModel):
-    """Fixed basis-points cost model (e.g., commissions and spread)."""
+    """Fixed basis-points cost model (e.g., commissions and spread).
+
+    ``cost_bps`` is charged against **one-way** turnover
+    (``Σ|Δw| / 2``), so it behaves like a round-trip rate: flipping a book of
+    gross ``G`` costs ``G * cost_bps``. ``StrategyBacktester`` instead applies
+    its per-side rates to two-way turnover; keep the two in mind when
+    comparing a factor's net Sharpe against its strategy backtest.
+    """
 
     def __init__(self, cost_bps: float = 5.0):
         self.cost_bps = float(cost_bps)
@@ -45,8 +52,7 @@ class FixedCostImpactModel(MarketImpactModel):
             )
             return empty_s, empty_df
 
-        delta_w = weights_df.diff().abs()
-        delta_w.iloc[0] = 0.0
+        delta_w = weights_df.sub(weights_df.shift(1).fillna(0.0)).abs()
 
         daily_turnover = delta_w.sum(axis=1) / 2.0
         daily_drag = daily_turnover * self.cost_rate
@@ -186,7 +192,7 @@ class ParticipationMarketImpactModel(MarketImpactModel):
                 window=self.adv_window, min_periods=1
             ).mean()
             clean = adv_rolling.mask(adv_rolling <= 0, np.nan)
-            return clean.ffill().bfill().fillna(fallback_adv)
+            return clean.ffill().fillna(fallback_adv)
 
         return pd.DataFrame(
             fallback_adv,
@@ -205,10 +211,11 @@ class ParticipationMarketImpactModel(MarketImpactModel):
         if raw_data is not None and not raw_data.empty:
             close_mat = self._pivot_to_matrix(raw_data, ["close"], weights_df)
             if close_mat is not None:
-                ret_matrix = close_mat.pct_change()
+                ret_matrix = close_mat.pct_change(fill_method=None)
 
         if ret_matrix is None and label_df is not None:
-            ret_matrix = label_df
+            # Labels at t contain t -> t+1 returns, observable only at t+1.
+            ret_matrix = label_df.shift(1)
 
         if ret_matrix is not None and not ret_matrix.empty:
             reindexed = ret_matrix.reindex(
@@ -238,8 +245,7 @@ class ParticipationMarketImpactModel(MarketImpactModel):
             )
             return empty_s, empty_df
 
-        delta_w = weights_df.diff().abs()
-        delta_w.iloc[0] = 0.0
+        delta_w = weights_df.sub(weights_df.shift(1).fillna(0.0)).abs()
 
         adv_df = self._extract_adv(weights_df, raw_data)
         vol_df = self._extract_volatility(weights_df, raw_data, label_df)

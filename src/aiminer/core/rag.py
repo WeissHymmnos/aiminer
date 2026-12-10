@@ -15,6 +15,7 @@ from loguru import logger
 
 from aiminer.core.chroma_lock import chroma_process_lock
 from aiminer.core.interfaces import VectorStore
+from aiminer.core.runtime import utc_now
 from aiminer.core.settings import AiminerSettings, build_settings
 
 # Load environment variables
@@ -120,11 +121,14 @@ class RAGModule:
             self._init_knowledge_cache()
             return
 
-        from aiminer.core.embeddings import resolve_embedding_backend
+        from aiminer.core.embeddings import (
+            resolve_embedding_backend,
+            resolve_embedding_device,
+        )
 
         backend = resolve_embedding_backend(embedding_provider)
         model_tag = backend["model_tag"]
-        device = "cuda" if use_gpu else "cpu"
+        device = resolve_embedding_device(use_gpu)
         if backend["mode"] == "local":
             logger.info(
                 "Initializing LOCAL embedding model ({}) on {}...",
@@ -289,7 +293,7 @@ if sys.argv[2] in names:
             os.makedirs(self.db_dir, exist_ok=True)
             return
 
-        timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d%H%M%S")
         quarantine_dir = f"{self.db_dir}.corrupt.{timestamp}"
         logger.warning(
             f"Quarantining unhealthy ChromaDB directory {self.db_dir} -> {quarantine_dir}"

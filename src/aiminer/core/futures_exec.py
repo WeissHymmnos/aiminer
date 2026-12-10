@@ -45,9 +45,8 @@ def holding_open_to_open_return(
 
 def turnover_from_filled(filled_positions: pd.DataFrame) -> pd.Series:
     """One-way gross turnover of the filled book, including the opening trade."""
-    delta = filled_positions.diff().abs().sum(axis=1)
-    opening = filled_positions.abs().sum(axis=1)
-    return delta.fillna(opening)
+    previous = filled_positions.shift(1).fillna(0.0)
+    return filled_positions.sub(previous).abs().sum(axis=1)
 
 
 def apply_transaction_costs(
@@ -146,7 +145,9 @@ def metrics_from_net_returns(net_returns: pd.Series) -> dict[str, float]:
         else 0.0
     )
     max_dd = (
-        float((cumulative / cumulative.cummax() - 1.0).min())
+        float(
+            (cumulative / cumulative.cummax().clip(lower=1.0) - 1.0).min()
+        )
         if not cumulative.empty
         else 0.0
     )

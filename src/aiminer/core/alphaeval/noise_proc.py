@@ -1,7 +1,22 @@
-# noise_proc.py
+"""Qlib noise-injection processors used by robustness tests.
+
+The qlib extra is optional, so the import is guarded: this module must stay
+importable (coverage tools, ``walk_packages`` smoke checks, local/ricequant
+backends) on installations that do not have qlib.
+"""
+
 import numpy as np
 import pandas as pd
-from qlib.data.dataset.processor import Processor
+
+try:  # pragma: no cover - depends on the optional `qlib` extra
+    from qlib.data.dataset.processor import Processor
+except ImportError:  # pragma: no cover
+
+    class Processor:  # type: ignore[no-redef]
+        """Stand-in base class so the processors stay importable without qlib."""
+
+        def __init__(self, *args, **kwargs) -> None:
+            pass
 
 
 class NoiseInjection(Processor):
