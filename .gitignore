@@ -22,13 +22,17 @@ project_bundle.md
 
 # Environment and Secrets
 .env
-.env.local
+.env.*
+!.env.example
 .local-home/
 .~lock.*#
 
 # IDEs
 .vscode/
 .idea/
+
+# Local agent/tooling config
+.claude/
 
 # Frontend artifacts
 frontend/node_modules/
@@ -75,3 +79,10 @@ local-dist/
 src-tauri/binaries/
 *.spec.bak
 .sisyphus/
+
+/.crew/
+/.crew
+!.crew/artifacts/
+!.crew/graphs/
+!.crew/artifacts/.gitkeep
+!.crew/graphs/.gitkeep

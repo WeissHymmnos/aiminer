@@ -394,7 +394,10 @@ def _update_daily_portfolio():
 
         py = DEFAULT_PYTHON
         script_path = (
-            ROOT / "scripts" / "archive" / "alphamax"
+            ROOT
+            / "scripts"
+            / "archive"
+            / "alphamax"
             / "alphamax_v8_portfolio.py"
         )
         if not script_path.exists():

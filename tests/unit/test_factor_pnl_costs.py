@@ -74,19 +74,27 @@ def test_turnover_accuracy_synthetic_2day_weights():
     # Weights:
     # Day 1: stock_A=0.5, stock_B=-0.5 (sum abs = 1.0)
     # Day 2: stock_A=-0.5, stock_B=0.5 (sum abs = 1.0)
-    # Day 1 turnover is 0.0 (no prior day in window)
+    # Day 1 turnover is |0.5| + |-0.5| over 2 = 0.5: entering an empty book
+    # from flat is traded volume and is therefore charged a cost.
     # Day 2 turnover is (| -0.5 - 0.5 | + | 0.5 - (-0.5) |) / 2 = 2.0 / 2 = 1.0
     assert len(evaluator.turnover_series) == 2
-    assert evaluator.turnover_series.iloc[0] == pytest.approx(0.0)
+    assert evaluator.turnover_series.iloc[0] == pytest.approx(0.5)
     assert evaluator.turnover_series.iloc[1] == pytest.approx(1.0)
-    assert evaluator.mean_turnover == pytest.approx(0.5)
-    assert evaluator.turnover == pytest.approx(0.5)
+    assert evaluator.mean_turnover == pytest.approx(0.75)
+    assert evaluator.turnover == pytest.approx(0.75)
+
+    # Day 1 cost drag: 0.5 * (5.0 / 10000) = 0.00025
+    # Gross day 1: 0.5 * 0.02 + (-0.5) * (-0.01) = 0.015
+    assert evaluator.gross_daily_returns_series.iloc[0] == pytest.approx(0.015)
+    assert net_ret.iloc[0] == pytest.approx(0.01475)
 
     # Day 2 cost drag: 1.0 * (5.0 / 10000) = 0.0005
     # Gross day 2: -0.5 * (-0.01) + 0.5 * 0.02 = 0.005 + 0.01 = 0.015
     # Net day 2: 0.015 - 0.0005 = 0.0145
     assert evaluator.gross_daily_returns_series.iloc[1] == pytest.approx(0.015)
     assert net_ret.iloc[1] == pytest.approx(0.0145)
+    # Reported turnover and the applied cost must stay consistent.
+    assert evaluator.effective_cost_bps == pytest.approx(5.0)
 
 
 def test_turnover_accuracy_partial_rebalance():
@@ -115,7 +123,8 @@ def test_turnover_accuracy_partial_rebalance():
         factor_expressions=["close"], cost_bps=0.0, skip_auth=True
     )
     evaluator.calculate_pnl(df)
-    assert evaluator.turnover_series.iloc[0] == pytest.approx(0.0)
+    # Day 1 builds A=+0.5 / B=-0.5 from a flat book: (0.5 + 0.5) / 2 = 0.5
+    assert evaluator.turnover_series.iloc[0] == pytest.approx(0.5)
     assert evaluator.turnover_series.iloc[1] == pytest.approx(0.5)
 
 
@@ -215,12 +224,15 @@ def test_higher_turnover_suffers_greater_cost_drag():
     )
     flip_eval.calculate_pnl(flip_df)
 
-    # Static factor has 0 turnover, so net Sharpe equals gross Sharpe
-    assert static_eval.mean_turnover == pytest.approx(0.0)
-    assert static_eval.sharpe == pytest.approx(static_eval.gross_sharpe)
+    # Static factor is only traded on day 1 (initial build), then held, so
+    # its average turnover is 0.5 / n_days rather than exactly 0.
+    assert static_eval.mean_turnover == pytest.approx(0.5 / len(dates))
+    assert static_eval.sharpe < static_eval.gross_sharpe
 
-    # Flipping factor has ~0.9 turnover, net Sharpe is dragged down
-    assert flip_eval.mean_turnover > 0.8
+    # Flipping factor trades the full book every day (1.0) plus the initial
+    # build, so its average turnover is strictly higher and drags Sharpe more.
+    assert flip_eval.mean_turnover > 0.9
+    assert flip_eval.mean_turnover > static_eval.mean_turnover
     assert flip_eval.sharpe < flip_eval.gross_sharpe
     assert flip_eval.sharpe < static_eval.sharpe
 

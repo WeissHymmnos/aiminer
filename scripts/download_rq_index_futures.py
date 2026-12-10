@@ -13,6 +13,8 @@ from loguru import logger
 import pandas as pd
 import rqdatac as rq
 
+from aiminer.core.runtime import utc_now
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -572,7 +574,7 @@ def update_manifest(
     end: str,
 ) -> dict[str, Any]:
     payload = load_manifest(output_root)
-    payload["last_run_at"] = datetime.utcnow().isoformat(timespec="seconds")
+    payload["last_run_at"] = utc_now().isoformat(timespec="seconds")
     payload["last_request"] = {
         "frequencies": frequencies,
         "underlyings": underlyings,
