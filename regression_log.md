@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 14:15 - GitHub Actions 转绿（run 48729512135）
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 确认修复后在远端真实跑通 CI，而不是只在本地推断 |
+| 触发来源 | 用户要求"把 github ci 跑通" |
+| 涉及模块 | `ci`（`.github/workflows/ci.yml` 未改动，靠依赖声明与守卫用例修复） |
+| 复现方式 | `gh run view 48721908903` → `backend-unit (3.11)`/`(3.12)` failure；修复后 `gh run view 48729512135` |
+| 修改摘要 | 本轮无新增工作流改动；提交 `41cb710`（声明 pytest-asyncio + 两条守卫用例）后推送触发 |
+| 验证命令 | `gh run list --limit 2`<br>`gh run view 48729512135 --json jobs -q '.jobs[] \| "\(.name): \(.status) \(.conclusion)"'`<br>`gh run view 48729512135 --json conclusion` |
+| 验证结果 | run **48729512135 = success**：`backend-unit (3.10)/(3.11)/(3.12)` 全部 success、`backend-minimal-install` success、`frontend` success；`backend-external`/`backend-native` 按设计仅在 `workflow_dispatch` 运行（本次 skipped） |
+| 剩余风险 | ① `backend-external` 需要 `RQ_TOKEN` 等 secret、`backend-native` 需 Rust 工具链，未被日常 push 覆盖；② CI 的 unit job 仍装整份 `requirements.txt`（约 4 分钟，含 torch/chromadb），可进一步精简 |
+| 下一步 | 可选：用 `workflow_dispatch` 手动验证 native 任务；精简 unit job 安装集 |
+
 ### 2026-12-11 14:05 - CI 红灯根因：干净环境缺 pytest-asyncio，collection 直接中止
 
 | 字段 | 内容 |
