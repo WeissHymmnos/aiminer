@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 14:05 - CI 红灯根因：干净环境缺 pytest-asyncio，collection 直接中止
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 让 GitHub Actions 的 `backend-unit`（3.10/3.11/3.12 矩阵）跑通 |
+| 触发来源 | 强推后的 run 48721908903：`backend-unit (3.11)` 与 `(3.12)` 失败，注解指向 `test_package_layout.py`；3.10 因兄弟任务失败被取消 |
+| 涉及模块 | `packaging-deps`，`ci`，`requirements.txt`，`pyproject.toml`，`pytest.ini`，`tests/unit/test_ci_integrity.py` |
+| 复现方式 | 日志：`ERROR tests/unit/test_package_layout.py - Failed: 'asyncio' not found in \`markers\` configuration option`，同轮还有 `PytestConfigWarning: Unknown config option: asyncio_default_fixture_loop_scope`。本地复现：`python -m venv /tmp/ci-venv && pip install -e ".[test]"` 后跑 `tests/unit` → **21 个 collection error**，首个即 `No module named 'fastapi'`，随后是 `'asyncio' not found in markers` |
+| 修改摘要 | ① `requirements.txt`（CI 实际安装的文件）与 pyproject 的 `test` extra 都加上 `pytest-asyncio>=0.23`——`pytest.ini` 用 `--strict-markers` 且配置了 `asyncio_default_fixture_loop_scope`，插件既注册 `asyncio` 标记又是该选项的实现者；② `test_ci_integrity.py` 增加两条守卫：两条安装路径都必须声明该插件、`pytest --markers` 必须出现 `@pytest.mark.asyncio` |
+| 验证命令 | 干净 venv：`python -m venv /tmp/ci-venv && pip install -e ".[test]"` + 迭代补齐 `fastapi/httpx/psutil/langchain*/langgraph/chromadb/cvxpy/...` 后跑 `pytest tests/unit -m "unit and not external and not native" -q`<br>负向验证：`pytest --markers -p no:asyncio \| grep -c asyncio`（应为 0，即守卫会失败）<br>`ruff`；本地 conda 环境全量 `pytest -m "not external and not native"` |
+| 验证结果 | 干净 venv：**3579 passed, 2 skipped**（此前同一环境 21 个 collection error）；`Unknown config option` 警告消失；负向验证：禁用插件后 `--markers` 输出中 `asyncio` 命中数为 0，守卫会明确报错；本地 `6 passed`（`test_ci_integrity.py`）；ruff 干净 |
+| 剩余风险 | ① 本地用 3.10 验证，CI 还有 3.11/3.12，依赖解析可能不同（已通过 requirements.txt 显式声明降低风险）；② CI 的 `backend-unit` 仍安装整个 `requirements.txt`（含 torch/chromadb，约 4 分钟），是更慢也更易抖的路径，后续可换成精简安装集 |
+| 下一步 | 推送后观察 CI；如某个 Python 版本仍失败，按日志继续收敛 |
+
 ### 2026-12-11 13:35 - 历史重写：从全部 git 提交中抹除泄露的网关密钥
 
 | 字段 | 内容 |

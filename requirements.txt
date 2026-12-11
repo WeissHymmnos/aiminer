@@ -19,6 +19,9 @@ pyqlib @ git+https://github.com/microsoft/qlib.git
 polars>=0.20.0
 pyarrow>=14.0.0
 pytest>=8.0.0
+# Async test support: pytest.ini sets asyncio_default_fixture_loop_scope and
+# --strict-markers, so the plugin (which registers the `asyncio` marker) is required.
+pytest-asyncio>=0.23
 fastapi
 uvicorn
 matplotlib
