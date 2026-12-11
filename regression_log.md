@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 15:35 - CI 全绿（push + 手动 dispatch，含 native）
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 确认远端 CI 在两条触发路径上都真实通过，而不是只在本地推断 |
+| 触发来源 | 用户要求"把 github ci 跑通" |
+| 涉及模块 | `ci`（本轮只加测试与依赖声明，工作流仅调整 external 的门控） |
+| 复现方式 | `gh run view <id> --json jobs -q '.jobs[] \| "\(.name): \(.conclusion)"'` |
+| 修改摘要 | 提交 `cc1f448`（数值一致性测试去凭据 + 插件检测）后，push 与 `gh workflow run ci.yml` 各触发一次 |
+| 验证命令 | `gh run list --limit 2 --json databaseId,event,status,conclusion`<br>`gh run view 48760409958 --json jobs`（push）<br>`gh run view 48761476347 --json jobs`（dispatch） |
+| 验证结果 | push run **48760409958 = success**：`backend-unit (3.10/3.11/3.12)`、`backend-minimal-install`、`frontend`、`credentials-probe` 全绿，`backend-native`/`backend-external` 按设计 skipped。dispatch run **48761476347 = success**：额外跑通 **`backend-native: success`**（`cargo check --locked` → `maturin build` → 17 个 native 测试），`backend-external` 因未配置 `RQ_TOKEN` 正确 **skipped**（不再红） |
+| 剩余风险 | `backend-external` 仍从未在真实环境中执行过（需 RiceQuant 凭据）；CI unit job 装整份 `requirements.txt` 偏慢 |
+| 下一步 | 可选：配置 `RQ_TOKEN` 后 dispatch 验证 external；精简 unit job 依赖集 |
+
 ### 2026-12-11 15:20 - native job 转绿：数值一致性测试不再依赖 RiceQuant 凭据
 
 | 字段 | 内容 |
