@@ -1,3 +1,4 @@
+import importlib.util
 import unittest
 
 import numpy as np
@@ -35,12 +36,15 @@ class TestNumericalConsistency(unittest.TestCase):
 
     def compare_expr(self, expr):
         # 1. Pandas Run
+        # The dataframe is injected below, so no market-data fetch happens and
+        # the RiceQuant handshake would only add a network dependency.
         eval_pd = RiceQuantEval(
             factor_expressions=[expr],
             test_start_date="2020-01-01",
             test_end_date="2020-01-30",
             engine="pandas",
             daily_normalize=False,  # Compare raw values first
+            skip_auth=True,
         )
         eval_pd.raw_data = self.df
         eval_pd.compute_factors()
@@ -53,6 +57,7 @@ class TestNumericalConsistency(unittest.TestCase):
             test_end_date="2020-01-30",
             engine="polars",
             daily_normalize=False,
+            skip_auth=True,
         )
         eval_pl.raw_data = self.df
         eval_pl.compute_factors()
@@ -95,7 +100,15 @@ class TestNumericalConsistency(unittest.TestCase):
         self.compare_expr("CSZScore($close)")
 
     def test_custom_ops(self):
-        # These use the Rust plugin
+        # Ts_Rank/Ts_ArgMax are backed by the compiled Rust plugin. Without it
+        # the polars engine silently takes a different path, so the comparison
+        # would fail for the wrong reason: skip instead of reporting a mismatch.
+        # Check the compiled extension, not the package: the repository also
+        # contains a Rust crate directory named `polars_plugins`, which imports
+        # as a namespace package and would make a bare import check pass even
+        # when the wheel is not installed.
+        if importlib.util.find_spec("polars_plugins.polars_plugins") is None:
+            pytest.skip("Ts_Rank/Ts_ArgMax need the compiled polars_plugins wheel")
         self.compare_expr("Ts_Rank($close, 10)")
         # Ts_ArgMax might return slightly different if multiple max values exist, but let's try
         self.compare_expr("Ts_ArgMax($close, 5)")

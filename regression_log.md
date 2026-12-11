@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 15:20 - native job 转绿：数值一致性测试不再依赖 RiceQuant 凭据
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 让 `backend-native`（dispatch 手动触发）真实跑通 |
+| 触发来源 | dispatch run 48745893331：`backend-native` failure，日志尾部 `5 failed, 12 passed` —— 全部是 `ValueError: RiceQuant Auth Failed: No valid credentials found or accepted.` |
+| 涉及模块 | `tests/test_numerical_consistency.py`，`ci`（工作流未改） |
+| 复现方式 | `gh api .../jobs/149849283616/logs` → `FAILED tests/test_numerical_consistency.py::TestNumericalConsistency::{test_basic_ops,test_cross_sectional_ops,test_custom_ops,test_nested_ops,test_rolling_ops}`，`rq_eval.py:118`。本地复现：`pip install rqdatac` 后 `pytest -m native` 同样 5 个失败 |
+| 修改摘要 | ① 该测试把 `raw_data` 直接注入，从不拉取行情，却仍在 `RiceQuantEval.__init__` 里触发 `init_rq_auth()` → 两处构造都加 `skip_auth=True`；② `test_custom_ops` 依赖 Rust 插件（`Ts_Rank`/`Ts_ArgMax`），缺插件时会走另一条路径报出 0.44 的"数值不一致"——改为显式检测 **扩展模块**（`polars_plugins.polars_plugins`）而非包名后 skip，因为仓库里同名的 Rust crate 目录会被当作 namespace package 导入，裸 import 检查永远为真 |
+| 验证命令 | 干净 venv（含 `rqdatac`）：<br>无插件 `pytest -m native -q` → 期望 skip<br>装 wheel 后 `pytest -m native -q` → 期望全绿<br>本地 conda 环境：`pytest -m "not external and not native"`、`pytest -m native`、`ruff` |
+| 验证结果 | 无插件：**16 passed, 2 skipped**（`test_custom_ops` 正确 skip，不再是假失败）；装 wheel 后：**17 passed, 1 skipped**；本地全量 **3599 passed, 7 skipped**；本地 `-m native` **9 passed, 7 skipped**；ruff 干净 |
+| 剩余风险 | ① `backend-native` 仍需 `cargo` 全量编译（首次约 10 分钟，`polars` 依赖重），只在 dispatch 时跑；② 若日后把 `polars_plugins` crate 移出仓库根，`find_spec` 的 namespace 陷阱不复存在，但当前写法对新位置同样有效 |
+| 下一步 | 推送后 dispatch 验证 native 绿 |
+
 ### 2026-12-11 14:30 - dispatch 不再因缺 secret 变红 + 仓库开启密钥扫描
 
 | 字段 | 内容 |
