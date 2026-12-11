@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 13:35 - 历史重写：从全部 git 提交中抹除泄露的网关密钥
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 把硬编码密钥从**提交历史**里彻底抹掉（不只是工作树），并让远端推送的内容也干净 |
+| 触发来源 | 上一轮只是把密钥从当前文件移除，`386b0cba3` 及其后续提交里仍能读到；用户明确要求"去掉密钥，再提交" |
+| 涉及模块 | 仓库历史（172 个对象引用范围），`docs/notes/llm-switch-oxalpha-cpa-gemini-20260821.md`，`scripts/cpa_muse_bridge.py`，`regression_log.md` |
+| 复现方式 | `git log --all --oneline -S "<密钥>"` → 4 个提交命中（386b0cba3、0b250d4、37a2d58 等）；`git cat-file` 扫描任一旧 blob 即可读到完整密钥 |
+| 修改摘要 | ① `git clone --mirror` 做完整备份；② 用 `git-filter-repo --replace-text`（两次，第一次替换完整密钥、第二次替换「前 7 位 + 省略号」的前缀形态）重写全部 ref；③ `git reflog expire --expire=now --all` + `git gc --prune=now`；④ 因旧 pack 里仍残留一个不可达 blob 副本，改用 `git clone --mirror --no-local` 生成干净对象库并替换 `.git`（保留 11 个分支 + 2 个 tag）；⑤ 恢复 `origin` 配置 |
+| 验证命令 | `git grep -l -e "<密钥前 7 位>" -e "<密钥中段>" $(git rev-list --all)`（应为空）<br>`git clone --no-local . /tmp/x && cd /tmp/x && git log --all -S "<密钥>" \| wc -l`（应为 0）<br>`git fsck --no-progress`；`git rev-list --count master`（154，与重写前一致）<br>`git status --short`；`pytest -m "not external and not native"`；`ruff` |
+| 验证结果 | 所有可达提交中**零命中**（前缀与完整密钥都没有）；`--no-local` 克隆里对象不存在、`git log -S` 为 0；`git fsck` 干净；提交数 154 不变、11 个分支 + 2 个 tag 全部保留、本轮 14 个提交均在（新哈希）；工作树 0 变更；`.git` 40MB |
+| 剩余风险 | ① **密钥曾公开存在于历史中，仍必须去控制台吊销轮换**（重写历史不等于密钥失效）；② 历史重写改变了 `386b0cba3` 之后所有 commit 的哈希，远端需要 `--force-with-lease` 强推，任何其他人的既有克隆都会分叉；③ 备份镜像在 `/home/wh/aiminer-backup-prekeyfix-*.git`，确认无误后可删除 |
+| 下一步 | 强推 `master`；轮换密钥；视需要通知协作方重新克隆 |
+
 ### 2026-12-11 03:45 - 清理 pre-src 布局遗留的根目录字节码 + 防回归
 
 | 字段 | 内容 |
@@ -98,9 +112,9 @@
 | 目标 | 修掉仓库中硬编码的真实 API 密钥，并加自动化门禁防止再犯 |
 | 触发来源 | 提交前的密钥扫描发现 `scripts/cpa_muse_bridge.py` 把 `MUSE_UPSTREAM_API_KEY` 的**默认值**写成了一把真实密钥（`sk-...`），来自更早的提交 386b0cba3，不是本轮引入 |
 | 涉及模块 | `security`，`scripts/cpa_muse_bridge.py`，`tests/unit/test_no_hardcoded_secrets.py` |
-| 复现方式 | `git grep -nE "oc_sk_[A-Za-z0-9]{20,}\|sk-[A-Za-z0-9]{32,}" HEAD` → 命中 `scripts/cpa_muse_bridge.py:29` |
+| 复现方式 | `git grep -nE "oc_sk_[A-Za-z0-9]{20,}\|sk-[A-Za-z0-9]{32,}" HEAD` → 命中 `scripts/cpa_muse_bridge.py:29`（密钥字面量已随历史清理移除） |
 | 修改摘要 | ① 删除硬编码默认值，改为 `MUSE_UPSTREAM_API_KEY` 或 `OPENCODE_API_KEY`（必须显式配置）；② 新增 `_require_upstream_key()`：未配置时返回 503 而不是向上游发空 Bearer；`_build_upstream_headers()` 在无密钥时拒绝构造请求；③ 新增 `tests/unit/test_no_hardcoded_secrets.py`：扫描全部跟踪文本文件中的 `oc_sk_/sk-/sk-proj-/ghp_/AIza/xox*` 形态，允许占位符，跳过二进制与 lock |
-| 验证命令 | `grep -c "REDACTED_ROTATE_ME" scripts/cpa_muse_bridge.py`（应为 0）<br>`python -m pytest tests/unit/test_no_hardcoded_secrets.py -q`<br>**负向验证**：把一把假密钥写进临时文件并 `git add` 后重跑 → 必须失败<br>全量 `pytest -m "not external and not native"`；`ruff` |
+| 验证命令 | `grep` 搜索原密钥前缀（应为 0 命中）<br>`python -m pytest tests/unit/test_no_hardcoded_secrets.py -q`<br>**负向验证**：把一把假密钥写进临时文件并 `git add` 后重跑 → 必须失败<br>全量 `pytest -m "not external and not native"`；`ruff` |
 | 验证结果 | 密钥已从工作树移除（`grep` 计数 0）；扫描测试通过；负向验证成功：`git add` 一个含 `oc_sk_...` 的文件后测试立即失败并精确指出 `scripts/_secret_probe.py:2`，移除后恢复通过；全量 `3596 passed, 7 skipped`；ruff 干净 |
 | 剩余风险 | **该密钥仍存在于 git 历史（386b0cba3）中**，任何拿到仓库的人都能读到，必须去 OpenCode/网关控制台**吊销并轮换**；历史重写（filter-repo/BFG）属破坏性操作，需你确认后再做 |
 | 下一步 | ① **立刻轮换这把密钥**；② 若需要，我可以准备 `git filter-repo` 的历史清理步骤（含备份与推送协调）；③ 可把该扫描并入 CI 的 backend-unit job |
