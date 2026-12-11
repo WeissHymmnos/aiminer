@@ -658,7 +658,7 @@ Agent E 落地状态：
 | ✅ 已完成 (2026-12-11) | `/api/wiki/lint` 复用缓存 + LLMWiki 实例复用 | 实例级 `_scan_vault` 缓存 + 按库签名复用实例：lint `1.53s → 0.125s`，`/api/wiki/index` `0.89s → 0.056s`；7 例缓存测试 | 完成 | `tests/unit/test_wiki_cache.py` |
 | ✅ 已完成 (2026-12-11) | 前端首屏优化 | Monaco 分包 + `IntersectionObserver` 按需加载（`/wiki` 不再加载 3.6MB）；历史列表窗口化 + `content-visibility`：`/strategy` DOM **9,001 → 834**、Monaco 实例 2 → 1、`loadEventEnd 555ms → 54ms` | 完成 | CDP 冷缓存实测 + `npm test` |
 | ✅ 已完成 (2026-12-11) | 硬编码密钥清理 | `scripts/cpa_muse_bridge.py` 默认值里有一把真实网关密钥（历史提交引入），已移除并改为必须显式配置 + 503 兜底；新增 `tests/unit/test_no_hardcoded_secrets.py` 扫描跟踪文件（负向验证通过） | 完成（**密钥需轮换**） | `tests/unit/test_no_hardcoded_secrets.py` |
-| P0 | 密钥轮换与历史清理 | 该密钥仍在 git 历史（386b0cba3）中可读 | 去网关控制台吊销/轮换；必要时用 filter-repo 清理历史（需备份与推送协调） | 手工 + `git log -S` |
+| ✅ 历史已清理 (2026-12-11) / ⚠️ 轮换待办 | 密钥轮换与历史清理 | 历史重写（git-filter-repo + reflog expire + gc + 干净 clone 重建 `.git`）已把密钥从**全部可达提交**中抹除：`git grep` 零命中、`--no-local` 克隆不含该对象、`git fsck` 干净、154 个提交 / 11 分支 / 2 tag 全部保留。**密钥仍需去控制台吊销轮换**（历史清理不等于密钥失效） | 待你执行轮换；远端需 `--force-with-lease` 强推 | `git log --all -S` + `git clone --no-local` 扫描 |
 | P3 | 编辑器体积 | Monaco 分包仍 3.6MB，编辑器页面必付 | 评估 CodeMirror 6（约 1/10 体积） | 体积对比 + 手工回归 || P2 | CI 缺“最小安装”门禁 | 目前 CI 装全量 requirements，`pip install -e .` 的可用性无自动化保障 | 增加 job：`pip install -e .` + 跑 core import 审计脚本 | `.github/workflows/ci.yml` |
 | P2 | CI 缺“干净环境安装”门禁 | 依赖声明正确性目前靠人工审计，CI 直接 `pip install -r requirements.txt`（全量），无法暴露 extras 漂移 | 增加一个 job：`pip install -e .[test,web]` 后跑 `tests/unit` | `.github/workflows/ci.yml` + 本地 dry review |
 | ✅ 已完成 (2026-12-11) | 仓库体积回收 | `git gc --prune=now` 回收不可达对象：`.git` **11 GB → 40 MB**（pack 10.88 GiB → 39.6 MiB），克隆 158MB；`git fsck` 干净、152 个提交与本轮 12 个提交全部可达 | 完成 | `du -sh .git` + `git fsck` + 克隆冒烟 |

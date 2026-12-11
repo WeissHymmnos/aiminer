@@ -14,7 +14,7 @@
 
 | 模型显示名 | 实际 provider | 端点 | 模型 ID | key 来源 |
 |---|---|---|---|---|
-| ox-alpha（当前对话模型） | opencode-go | `https://opencode.ai/zen/go/v1` | `ox-alpha-free` | `OPENCODE_GO_API_KEY`（~/.hermes/.env，67位 REDACTED_ROTATE_ME...） |
+| ox-alpha（当前对话模型） | opencode-go | `https://opencode.ai/zen/go/v1` | `ox-alpha-free` | `OPENCODE_GO_API_KEY`（~/.hermes/.env，67 位，已从历史中移除） |
 | ox-alpha 备选路由 | openrouter | `https://openrouter.ai/api/v1` | `stealth/ox-alpha` | `OPENROUTER_API_KEY` |
 | Gemini 3.7 Flash high | 本机 CPA 反代 (cli-proxy-api 7.2.54) | `http://127.0.0.1:8317/v1` | `gemini-3.7-flash-high` | `huahongrui`（config.yaml api-keys） |
 
