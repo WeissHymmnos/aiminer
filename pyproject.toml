@@ -25,6 +25,9 @@ dependencies = [
 [project.optional-dependencies]
 test = [
     "pytest>=8.0.0",
+    # Registers the `asyncio` marker that pytest.ini runs under
+    # --strict-markers; without it collection aborts in a clean environment.
+    "pytest-asyncio>=0.23",
     # pyproject parsing in tests/checkbox gates on Python 3.10.
     'tomli; python_version < "3.11"',
 ]
