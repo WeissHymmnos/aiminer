@@ -49,8 +49,29 @@ jobs:
       - name: Minimal-install import audit
         run: python scripts/verify_minimal_install.py
 
+  credentials-probe:
+    # Job-level `if` cannot read `secrets`, so probe them once and let the jobs
+    # that need credentials key off `needs`. Without this, a manual
+    # workflow_dispatch on a repo with no secrets configured turns red for a
+    # reason that has nothing to do with the code.
+    runs-on: ubuntu-latest
+    outputs:
+      has_rq: ${{ steps.check.outputs.has_rq }}
+    steps:
+      - id: check
+        env:
+          RQ_TOKEN: ${{ secrets.RQ_TOKEN }}
+        run: |
+          if [ -n "$RQ_TOKEN" ]; then
+            echo "has_rq=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_rq=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::RQ_TOKEN is not configured; external tests will be skipped."
+          fi
+
   backend-external:
-    if: github.event_name == 'workflow_dispatch'
+    needs: credentials-probe
+    if: github.event_name == 'workflow_dispatch' && needs.credentials-probe.outputs.has_rq == 'true'
     runs-on: ubuntu-latest
     env:
       RQ_TOKEN: ${{ secrets.RQ_TOKEN }}

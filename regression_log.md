@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-11 14:30 - dispatch 不再因缺 secret 变红 + 仓库开启密钥扫描
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 让 `workflow_dispatch` 手动触发也能绿；并让 GitHub 侧具备密钥泄露防护 |
+| 触发来源 | 默认 push/PR 矩阵已绿（48729512135 / 48731688521），但 `backend-external` 的 `if: github.event_name == 'workflow_dispatch'` 在**没有配置任何 secret** 的仓库上被手动触发时必然红；同时 `gh api repos/...` 显示 `secret_scanning` 与 push protection 均为 disabled |
+| 涉及模块 | `.github/workflows/ci.yml`，`tests/unit/test_ci_integrity.py`，仓库安全设置 |
+| 复现方式 | `gh secret list` → 空；`gh api repos/WeissHymmnos/aiminer --jq .security_and_analysis` → `secret_scanning: disabled`；CI 配置中 `backend-external` 仅按 event 名判断 |
+| 修改摘要 | ① 新增 `credentials-probe` job：把 `secrets.RQ_TOKEN` 探成 `has_rq` 输出（job 级 `if` 读不到 `secrets`，只能这样绕过）；② `backend-external` 改为 `needs: credentials-probe` + `if: ... && needs.credentials-probe.outputs.has_rq == 'true'`，缺 secret 时**跳过而非失败**，并打印 `::notice::`；③ 新增守卫测试 `test_credential_gated_jobs_do_not_run_without_secrets`；④ 仓库开启 secret scanning + push protection（免费，公开仓库可用） |
+| 验证命令 | `python -c "import yaml; ..."` 解析工作流确认 jobs/if/needs<br>`pytest tests/unit/test_ci_integrity.py -q`<br>**负向验证**：把 `if` 改回只判 event 后重跑该测试，必须失败<br>`scripts/verify_ci_matrix.py`；`ruff`<br>`gh api -X PATCH ... --input` 开启扫描后用 `gh api --jq .security_and_analysis` 复核 |
+| 验证结果 | YAML 解析正常（6 个 job，`external if` 含 `needs.credentials-probe.outputs.has_rq == 'true'`）；`test_ci_integrity.py` **7 passed**；负向验证：移除 needs 守卫后该测试立即 FAILED，还原后通过；`verify_ci_matrix.py` SUCCESS；ruff 干净；`security_and_analysis` → `secret_scanning: enabled`、`push_protection: enabled` |
+| 剩余风险 | ① 本机被清理的范围仅限 `~/Documents` 下 `.env*`（`finaince/.env.llm` 已脱敏），其他位置的旧副本可能仍存在；② push protection 只在推送时拦截，历史上已泄露的凭据仍需**吊销轮换**；③ `backend-native` 仍需 Rust 工具链，只在 dispatch 时跑 |
+| 下一步 | 推送后手动 dispatch 一次，验证 external 被跳过、native 走通 |
+
 ### 2026-12-11 14:15 - GitHub Actions 转绿（run 48729512135）
 
 | 字段 | 内容 |

@@ -76,3 +76,23 @@ def test_async_marker_is_registered():
         + result.stdout[-500:]
         + result.stderr[-500:]
     )
+
+
+def test_credential_gated_jobs_do_not_run_without_secrets():
+    """`workflow_dispatch` must not go red just because no secrets are set.
+
+    Job-level `if` cannot read `secrets`, so the workflow probes them into a
+    `has_rq` output that the credential-hungry job consumes via `needs`.
+    """
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    workflow = (repo_root / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "credentials-probe:" in workflow
+    assert "has_rq: ${{ steps.check.outputs.has_rq }}" in workflow
+
+    external = workflow.split("backend-external:", 1)[1].split("\n  backend-native:", 1)[0]
+    assert "needs: credentials-probe" in external
+    assert "needs.credentials-probe.outputs.has_rq == 'true'" in external, (
+        "backend-external would run (and fail) on a dispatch without secrets"
+    )
