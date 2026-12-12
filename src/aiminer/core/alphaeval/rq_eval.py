@@ -956,25 +956,23 @@ class RiceQuantEval:
                 for col in fields.keys():
                     safe_expr = safe_expr.replace(f"${col}", f"fields['{col}']")
 
-                # Handle unknown $fields by falling back to closest logical values
+                # Unknown $fields must fail loudly. Silently aliasing them to
+                # `fields['close']` produced a genuine price factor reported
+                # under a value/liquidity hypothesis (dry-run already rejects
+                # them), so the two code paths disagreed.
                 if "$" in safe_expr:
                     import re
 
-                    unknown_fields = re.findall(r"\$\w+", safe_expr)
-                    for uf in unknown_fields:
-                        logger.warning(
-                            f"Field {uf} not found in database. Falling back to default values."
+                    unknown_fields = sorted(
+                        set(re.findall(r"\$\w+", safe_expr))
+                    )
+                    if unknown_fields:
+                        known = ", ".join(sorted(f"${c}" for c in fields))
+                        raise ValueError(
+                            "Unknown field(s) "
+                            f"{', '.join(unknown_fields)}; "
+                            f"available fields: {known}"
                         )
-                        if "vol" in uf.lower():
-                            safe_expr = safe_expr.replace(
-                                uf, "fields['volume']"
-                            )
-                        elif "share" in uf.lower():
-                            safe_expr = safe_expr.replace(
-                                uf, "1.0"
-                            )  # Assume unit shares
-                        else:
-                            safe_expr = safe_expr.replace(uf, "fields['close']")
 
                 # Transform AST to safely handle unknown names (like 'sector') by converting them to strings
                 tree = ast.parse(safe_expr, mode="eval")

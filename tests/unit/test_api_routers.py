@@ -137,3 +137,23 @@ def test_app_includes_router_routes():
     # Wiki routes
     assert "/api/wiki/index" in route_paths
     assert "/api/wiki/graph" in route_paths
+
+
+def test_websocket_connect_sends_status_and_releases_socket(tmp_path, monkeypatch):
+    """A closed socket must be discarded, not leaked until the next broadcast."""
+    monkeypatch.chdir(tmp_path)
+    from fastapi.testclient import TestClient
+
+    import aiminer.api as api
+    from aiminer.routers.common import state
+
+    with TestClient(api.app) as client:
+        with client.websocket_connect("/ws") as ws:
+            payload = ws.receive_json()
+            assert payload["type"] == "status"
+            assert payload["event"] == "connected"
+            assert isinstance(payload["active_run_ids"], list)
+            assert payload["max_concurrent"] >= 1
+
+    # Leaving the context closes the socket; the handler's finally must clear it.
+    assert state.sockets == set()

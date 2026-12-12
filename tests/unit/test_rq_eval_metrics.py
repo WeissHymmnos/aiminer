@@ -79,3 +79,34 @@ def test_pandas_factor_engine_broadcasts_scalar_math_operands():
 
     assert expr in evaluator.factor_data.columns
     assert len(evaluator.factor_data) == rows
+
+
+def test_unknown_field_fails_loudly_instead_of_aliasing_close():
+    """`$pe_ratio` used to silently evaluate as `$close`."""
+    evaluator = RiceQuantEval(
+        factor_expressions=["Sub($pe_ratio, $close)"],
+        test_start_date="2024-01-01",
+        test_end_date="2024-01-03",
+        skip_auth=True,
+    )
+    dates = pd.date_range("2024-01-01", periods=2)
+    index = pd.MultiIndex.from_product(
+        [dates, ["A", "B"]], names=["datetime", "instrument"]
+    )
+    evaluator.raw_data = pd.DataFrame(
+        {
+            "close": [1.0, 2.0, 3.0, 4.0],
+            "open": [1.0, 2.0, 3.0, 4.0],
+            "high": [1.0, 2.0, 3.0, 4.0],
+            "low": [1.0, 2.0, 3.0, 4.0],
+            "volume": [10.0, 20.0, 30.0, 40.0],
+            "total_turnover": [10.0, 40.0, 90.0, 160.0],
+        },
+        index=index,
+    )
+
+    with pytest.raises(RuntimeError) as excinfo:
+        evaluator.compute_factors()
+
+    assert "pe_ratio" in str(excinfo.value)
+    assert "available fields" in str(excinfo.value)
