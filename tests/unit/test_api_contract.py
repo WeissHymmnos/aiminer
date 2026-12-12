@@ -1147,3 +1147,90 @@ def test_swarm_config_bounds_iterations_and_roles():
         {**base, "iterations": 3, "roles": ["role_a", "role_b"]}
     )
     assert ok.iterations == 3
+
+
+def test_listen_run_queue_survives_a_bad_record(tmp_path, monkeypatch):
+    """One OSError must not kill the listener and lose the terminal event."""
+    monkeypatch.chdir(tmp_path)
+    mod = _module()
+    mod.SWARM_RUN_DIR.mkdir(parents=True, exist_ok=True)
+    emitted = []
+
+    class _Queue:
+        def __init__(self):
+            self.items = [
+                {"type": "log", "message": "boom", "level": "INFO"},
+                {"type": "log", "message": "after", "level": "INFO"},
+                None,
+            ]
+
+        def get(self, timeout=None):
+            return self.items.pop(0)
+
+    real_append = mod._append_jsonl
+    calls = {"n": 0}
+
+    def _append(path, record):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("disk hiccup")
+        real_append(path, record)
+
+    monkeypatch.setattr(mod, "_append_jsonl", _append)
+    monkeypatch.setattr(mod, "_emit_event", emitted.append)
+
+    mod._listen_run_queue("run_bad_record", _Queue())
+
+    assert [record.get("message") for record in emitted] == ["after"]
+
+
+def test_start_swarm_terminates_worker_when_registration_fails(
+    tmp_path, monkeypatch
+):
+    """An unregistered worker must be killed, not left mining unattended."""
+    monkeypatch.chdir(tmp_path)
+    mod = _module()
+
+    class _FakeProcess:
+        pid = 999999
+
+        def __init__(self, *args, **kwargs):
+            self.terminated = False
+            self.joined = False
+
+        def start(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def join(self, timeout=None):
+            self.joined = True
+
+        def is_alive(self):
+            return False
+
+    created = {}
+
+    def _factory(*args, **kwargs):
+        proc = _FakeProcess()
+        created["process"] = proc
+        return proc
+
+    monkeypatch.setattr(mod.multiprocessing, "Process", _factory)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(mod, "_register_run", _boom)
+
+    with pytest.raises(RuntimeError, match="registry unavailable"):
+        mod.start_swarm(
+            mod.SwarmConfig.model_validate(
+                {"iterations": 1, "roles": ["researcher"]}
+            ),
+            actor=mod.Actor(identity="test"),
+        )
+
+    assert created["process"].terminated is True
+    assert created["process"].joined is True
