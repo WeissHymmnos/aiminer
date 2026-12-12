@@ -63,13 +63,14 @@
 | P2 | 前端 token 逐字符提交 | 触发 N 次全量 reset + socket 重连 | ✅ 已修（blur/Enter） |
 | P2 | 前端硬编码作者机器绝对路径 | 其他机器点 Run 必失败 | ✅ 已修（空值 + 服务端默认） |
 | P3 | 脚本/CI：`check_status.sh` 匹配不到 `-m aiminer.manager`、前端就绪超时假成功、CI 不跑 `npm test`、lint 范围与 CI 不一致 | 本地绿/远端红；状态误报 | ✅ 已修 |
+| P2 | `start_web.sh` 用无参 `wait -n`（真机 `--prod` 验证发现） | 脚本等 `xdg-open` 立刻返回 → EXIT trap 把刚启动的后端杀掉 | ✅ 已修（PID 轮询） |
 | P3 | TUI 列表无 LIMIT、sqlite 连接不关闭、崩溃日志写 CWD | 大池卡死 / 句柄泄漏 / 只读目录写失败 | ✅ 已修 |
 
 **本轮未改（明确记录）**：
 
 - 未认证默认仍是 fail-open（安全默认属产品决策，且会破坏本地零配置体验）。
 - `wait_for(to_thread(...))` 只能让请求超时返回，线程内工作不会中止；协作式 deadline 待做。
-- `rq_eval` 未知 `$field` 仍回落 `$close`（改报错需先统计手工表达式用量）。
+- ~~`rq_eval` 未知 `$field` 回落 `$close`~~ → 已改为显式报错（与 dry-run 白名单一致）。
 - `swarm_runs` 表仍无读者、`detect_stale_runs` 未被调用。
 - 既有 `results/` 中被噪声覆盖的历史图表不可恢复，需重跑生成。
 
