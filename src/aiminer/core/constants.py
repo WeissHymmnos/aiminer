@@ -37,3 +37,25 @@ DEFAULT_BENCHMARK_INDEX: str = "000300.XSHG"
 
 # Default market name for Qlib evaluation
 DEFAULT_QLIB_MARKET: str = "csi300"
+
+# Maximum length of a role label shown in results, logs and the wiki. Longer
+# labels are truncated (never replaced: a long role prompt is still a role).
+ROLE_LABEL_MAX_CHARS: int = 80
+
+
+def normalize_role_label(role: str | None) -> str | None:
+    """Return a display label for a role prompt.
+
+    Crossover runs label themselves explicitly (`crossover.CROSSOVER_ROLE`), so
+    this must never guess from the prompt length: a legitimate role such as
+    "专注财报超预期与公告事件驱动的文本挖掘专家" is longer than 20 characters and
+    used to be rewritten to "遗传交叉", mis-attributing results.
+    """
+    if not role:
+        return role
+    text = str(role).strip()
+    if not text:
+        return text
+    if len(text) <= ROLE_LABEL_MAX_CHARS:
+        return text
+    return text[: ROLE_LABEL_MAX_CHARS - 1].rstrip() + "…"

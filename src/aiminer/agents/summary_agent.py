@@ -1,3 +1,4 @@
+import math
 import os
 from pathlib import Path
 
@@ -13,6 +14,19 @@ import matplotlib.pyplot as plt
 
 from aiminer.core.llm import get_llm
 from aiminer.core.settings import AiminerSettings, build_settings
+
+
+def _fmt_metric(value: Any, digits: int = 4) -> str:
+    """Render a metric safely: missing/NaN becomes "n/a", never 0.0000."""
+    if value is None:
+        return "n/a"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "n/a"
+    if not math.isfinite(number):
+        return "n/a"
+    return f"{number:.{digits}f}"
 
 
 class SummaryAgent:
@@ -96,7 +110,11 @@ class SummaryAgent:
         factor_id = factor_data.get("id", "factor_unknown")
         hypothesis = factor_data.get("hypothesis", "N/A")
         code = factor_data.get("code", "N/A")
-        metrics = factor_data.get("metrics", {})
+        metrics = factor_data.get("metrics") or {}
+        holdout = factor_data.get("holdout_metrics") or {}
+        oos_ic = holdout.get("oos_ic")
+        if oos_ic is None:
+            oos_ic = metrics.get("oos_ic")
         returns = self._coerce_returns_series(factor_data.get("returns"))
         plot_paths = dict(factor_data.get("plot_paths", {}) or {})
         if returns is not None and not returns.empty:
@@ -148,11 +166,12 @@ class SummaryAgent:
             f"## 2. Performance Metrics\n"
             f"| Metric | Value |\n"
             f"| :--- | :--- |\n"
-            f"| Information Coefficient (Full IC) | {metrics.get('information_coefficient', 0.0):.4f} |\n"
-            f"| Out-of-Sample IC (OOS) | {metrics.get('oos_ic', 0.0):.4f} |\n"
-            f"| Rank IC | {metrics.get('rank_ic', 0.0):.4f} |\n"
-            f"| Sharpe Ratio | {metrics.get('sharpe', 0.0):.4f} |\n"
-            f"| Max Drawdown | {metrics.get('max_drawdown', 0.0):.4f} |\n\n"
+            f"| Information Coefficient (Full IC) | "
+            f"{_fmt_metric(metrics.get('information_coefficient'))} |\n"
+            f"| Out-of-Sample IC (OOS) | {_fmt_metric(oos_ic)} |\n"
+            f"| Rank IC | {_fmt_metric(metrics.get('rank_ic'))} |\n"
+            f"| Sharpe Ratio | {_fmt_metric(metrics.get('sharpe'))} |\n"
+            f"| Max Drawdown | {_fmt_metric(metrics.get('max_drawdown'))} |\n\n"
             f"{chart_section}"
             f"## 4. Professional Analysis\n"
             f"{analysis}\n"

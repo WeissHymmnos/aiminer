@@ -7,14 +7,32 @@ import pandas as pd
 
 def calculate_equal_weights(returns_df: pd.DataFrame) -> pd.Series:
     n = returns_df.shape[1]
+    if n <= 0:
+        return pd.Series(dtype=float)
     weights = np.ones(n) / n
     return pd.Series(weights, index=returns_df.columns)
 
 
 def calculate_inverse_volatility_weights(returns_df: pd.DataFrame) -> pd.Series:
-    vols = returns_df.std()
-    inv_vols = 1.0 / vols
-    weights = inv_vols / inv_vols.sum()
+    """Inverse-volatility weights, robust to flat (zero-variance) columns.
+
+    A column with `std() == 0` (a factor that never trades, or a constant
+    series after alignment) used to produce `inf`, then `inf/inf = NaN` for
+    *every* weight, which was then persisted as invalid JSON.
+    """
+    vols = returns_df.std().replace([np.inf, -np.inf], np.nan)
+    if vols.empty:
+        return calculate_equal_weights(returns_df)
+    usable = vols.where(vols > 0)
+    if usable.notna().sum() == 0:
+        return calculate_equal_weights(returns_df)
+    inv_vols = 1.0 / usable
+    total = float(inv_vols.sum(min_count=1))
+    if not np.isfinite(total) or total <= 0:
+        return calculate_equal_weights(returns_df)
+    weights = (inv_vols / total).fillna(0.0)
+    if not np.isfinite(weights.to_numpy(dtype=float)).all():
+        return calculate_equal_weights(returns_df)
     return weights
 
 
@@ -50,7 +68,8 @@ def calculate_diversification_ratio(
     vols = np.sqrt(np.diag(cov_matrix.values))
     weighted_vol_sum = np.dot(w, vols)
     portfolio_vol = np.sqrt(np.dot(w.T, np.dot(cov_matrix.values, w)))
-    if portfolio_vol < 1e-8:
+    # NaN never compares less than 1e-8, so a non-finite value slipped through.
+    if not np.isfinite(portfolio_vol) or portfolio_vol < 1e-8:
         return 1.0
     return float(weighted_vol_sum / portfolio_vol)
 

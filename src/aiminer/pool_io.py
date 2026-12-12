@@ -9,6 +9,46 @@ import sqlite3
 from typing import Any
 import uuid
 
+from loguru import logger
+import numpy as np
+
+from aiminer.core.constants import normalize_role_label
+
+
+def _as_float(value: Any) -> Any:
+    """Coerce numpy/pandas scalars to plain floats for SQLite.
+
+    sqlite3 binds an `np.float32` through the buffer protocol, i.e. it stores
+    a 4-byte BLOB instead of a number — the IC became unreadable and the JSON
+    backup could not be encoded.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if np.isfinite(out) else None
+
+
+def _as_int(value: Any) -> Any:
+    if value is None or isinstance(value, bool):
+        return None if value is None else int(value)
+    if isinstance(value, int):
+        return value
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _json_default(value: Any) -> Any:
+    """Best-effort coercion for numpy/pandas scalars inside JSON payloads."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value)
+
 
 def _serialize_returns(returns: Any) -> dict[str, Any]:
     if returns is None or not hasattr(returns, "items"):
@@ -84,7 +124,9 @@ def ensure_alpha_pool_schema(db_path: str | Path) -> None:
                 pass
 
 
-def load_alpha_pool_rows(db_path: str | Path) -> list[dict[str, Any]]:
+def load_alpha_pool_rows(
+    db_path: str | Path, *, strict: bool = False
+) -> list[dict[str, Any]]:
     path = Path(db_path)
     if not path.exists():
         return []
@@ -95,7 +137,10 @@ def load_alpha_pool_rows(db_path: str | Path) -> list[dict[str, Any]]:
             rows = conn.execute(
                 "SELECT * FROM alpha_pool ORDER BY timestamp DESC"
             ).fetchall()
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            if strict:
+                raise
+            logger.warning(f"[Pool] could not read alpha_pool: {exc}")
             return []
     records: list[dict[str, Any]] = []
     for row in rows:
@@ -118,7 +163,15 @@ def write_alpha_pool_json_backup(
     db_path: str | Path, results_path: str | Path
 ) -> None:
     output_path = Path(results_path) / "alpha_pool.json"
-    records = load_alpha_pool_rows(db_path)
+    try:
+        # A failed read must never be written out as `[]`: that replaced a
+        # good 150 MB backup with an empty file.
+        records = load_alpha_pool_rows(db_path, strict=True)
+    except sqlite3.Error as exc:
+        logger.error(
+            f"[Pool] alpha_pool.json backup skipped; read failed: {exc}"
+        )
+        return
     _atomic_write_json(output_path, records)
 
 
@@ -143,11 +196,10 @@ def persist_alpha_pool_rows(
         for factor in factors:
             factor = dict(factor)
             factor.pop("_normalized_return_series", None)
-            _role = factor.get("role")
-            if _role and (
-                len(str(_role)) > 20 or str(_role).startswith("You are")
-            ):
-                factor["role"] = "遗传交叉"
+            # Never guess "crossover" from the prompt length: crossover
+            # results already carry CROSSOVER_ROLE explicitly, and a long
+            # legitimate role used to be mislabelled as 遗传交叉 here.
+            factor["role"] = normalize_role_label(factor.get("role"))
             if not factor.get("id"):
                 factor["id"] = f"alpha_{uuid.uuid4().hex[:8]}"
             report_path = factor.get("report_path")
@@ -183,30 +235,38 @@ def persist_alpha_pool_rows(
                     factor.get("role"),
                     factor.get("hypothesis"),
                     factor.get("code"),
-                    metrics.get(
-                        "information_coefficient",
-                        factor.get("perf_metric", 0.0),
+                    _as_float(
+                        metrics.get(
+                            "information_coefficient",
+                            factor.get("perf_metric", 0.0),
+                        )
                     ),
-                    metrics.get("rank_ic", 0.0),
+                    _as_float(metrics.get("rank_ic", 0.0)),
                     report_path,
-                    json.dumps(metrics, ensure_ascii=False),
                     json.dumps(
-                        _serialize_returns(returns_dict), ensure_ascii=False
-                    )
-                    if not isinstance(returns_dict, dict)
-                    else json.dumps(returns_dict, ensure_ascii=False),
+                        metrics, ensure_ascii=False, default=_json_default
+                    ),
+                    # Always coerce: a dict may still hold numpy scalars or
+                    # Timestamp keys, and one TypeError rolled back the whole
+                    # batch (losing every factor of the run).
+                    json.dumps(
+                        _serialize_returns(returns_dict),
+                        ensure_ascii=False,
+                        default=_json_default,
+                    ),
                     int(bool(factor.get("is_effective"))),
-                    factor.get("perf_metric"),
-                    factor.get("selection_score"),
+                    _as_float(factor.get("perf_metric")),
+                    _as_float(factor.get("selection_score")),
                     factor.get("best_strategy_id"),
                     json.dumps(
                         factor.get("best_strategy_metrics") or {},
                         ensure_ascii=False,
+                        default=_json_default,
                     ),
                     factor.get("execution_style"),
                     factor.get("run_id", run_id),
                     factor.get("agent_id"),
-                    factor.get("iteration"),
+                    _as_int(factor.get("iteration")),
                     factor.get("evaluation_mode"),
                     factor.get("evaluation_engine"),
                     factor.get("data_backend"),
@@ -214,9 +274,9 @@ def persist_alpha_pool_rows(
                     factor.get("market_profile"),
                     factor.get("llm_provider"),
                     factor.get("llm_model"),
-                    int(factor.get("is_simulated", False)),
-                    factor.get("dsr"),
-                    factor.get("n_trials"),
+                    int(bool(factor.get("is_simulated", False))),
+                    _as_float(factor.get("dsr")),
+                    _as_int(factor.get("n_trials")),
                 ),
             )
             persisted.append(factor)

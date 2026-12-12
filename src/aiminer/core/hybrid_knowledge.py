@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from aiminer.core.constants import normalize_role_label
 from aiminer.core.rag import RAGModule
 from aiminer.core.settings import AiminerSettings, build_settings
 from aiminer.core.template_renderer import TemplateRenderer
@@ -158,11 +159,11 @@ class HybridKnowledge:
             if not summary:
                 summary = f"{title} (IC {ic:.4f} / RankIC {rank_ic:.4f})"
 
-            role_prompt = (state.get("role_prompt") or "").strip()
-            if role_prompt and (
-                len(role_prompt) > 20 or role_prompt.startswith("You are")
-            ):
-                role_prompt = "遗传交叉"
+            # Keep the real role label; crossover pages label themselves
+            # explicitly via the role/agent id upstream.
+            role_prompt = normalize_role_label(
+                (state.get("role_prompt") or "").strip()
+            ) or ""
             tags: List[str] = []
             if role_prompt:
                 tags.append(role_prompt[:40])

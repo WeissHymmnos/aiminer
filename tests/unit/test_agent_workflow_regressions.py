@@ -441,3 +441,57 @@ def test_robustness_clone_does_not_overwrite_real_charts(monkeypatch, tmp_path):
     assert "output_dir" in captured
     assert str(tmp_path) in str(captured["output_dir"])
     assert str(captured["output_dir"]) != str(tmp_path)
+
+
+def test_best_snapshot_does_not_borrow_last_iteration_returns():
+    """An empty snapshot field must stay empty, not fall through to iteration N.
+
+    `or`-chaining mixed factor A's expression with factor B's returns, so the
+    manager deduped and sign-oriented on the wrong series.
+    """
+    final_state = {
+        "iteration": 7,
+        "daily_returns": {"2024-02-01": 0.5},
+        "plot_paths": {"equity": "iter7.png"},
+        "strategy_results": [{"strategy_id": "iter7_strategy"}],
+        "best_strategy_id": "iter7_strategy",
+        "strategy_daily_returns": {"2024-02-01": 0.5},
+        "best_factor_snapshot": {
+            "iteration": 2,
+            "hypothesis": "best factor",
+            "code": "Rank($close)",
+            "metrics": {"information_coefficient": 0.04},
+            "returns": {},
+            "plot_paths": {},
+        },
+    }
+
+    view = _factor_result_view(final_state)
+
+    assert view["iteration"] == 2
+    assert view["returns"] == {}
+    assert view["plot_paths"] == {}
+    # Strategy outputs belong to iteration 7 and must not be attached.
+    assert view["strategy_results"] == []
+    assert view["best_strategy_id"] is None
+    assert view["strategy_daily_returns"] == {}
+
+
+def test_same_iteration_keeps_strategy_fields():
+    final_state = {
+        "iteration": 4,
+        "strategy_results": [{"strategy_id": "s4"}],
+        "best_strategy_id": "s4",
+        "strategy_daily_returns": {"2024-01-01": 0.1},
+        "best_factor_snapshot": {
+            "iteration": 4,
+            "returns": {"2024-01-02": 0.02},
+        },
+    }
+
+    view = _factor_result_view(final_state)
+
+    assert view["returns"] == {"2024-01-02": 0.02}
+    assert view["strategy_results"] == [{"strategy_id": "s4"}]
+    assert view["best_strategy_id"] == "s4"
+    assert view["strategy_daily_returns"] == {"2024-01-01": 0.1}

@@ -156,3 +156,58 @@ def test_scan_cache_is_reused_between_lint_calls(vault, monkeypatch):
 
     wiki._invalidate_vault_cache()
     assert wiki._scan_vault() is not first
+
+
+def test_add_or_update_page_invalidates_the_scan_cache(tmp_path):
+    """lint() after a write must see the new page, not a pre-write snapshot."""
+    from aiminer.core.wiki import LLMWiki
+
+    wiki = LLMWiki.__new__(LLMWiki)
+    wiki.wiki_vault = str(tmp_path)
+    wiki.index_file = str(tmp_path / "index.md")
+    wiki.log_file = str(tmp_path / "log.md")
+    wiki.disable_chroma = True
+    wiki._batch_mode = False
+
+    assert wiki._scan_vault() == {}
+
+    wiki.add_or_update_page(
+        slug="new_factor",
+        title="New Factor",
+        content="Body text.",
+        metadata={"summary": "added after the cache was warmed"},
+    )
+
+    pages = wiki._scan_vault()
+    assert "new_factor" in pages
+
+
+def test_backlink_audit_keeps_concurrent_links(tmp_path):
+    """Two pages linking the same target must both survive the RMW."""
+    from aiminer.core.wiki import LLMWiki
+
+    wiki = LLMWiki.__new__(LLMWiki)
+    wiki.wiki_vault = str(tmp_path)
+    wiki.index_file = str(tmp_path / "index.md")
+    wiki.log_file = str(tmp_path / "log.md")
+    wiki.disable_chroma = True
+    wiki._batch_mode = False
+
+    (tmp_path / "target.md").write_text(
+        "---\ntitle: Target\n---\nbody\n", encoding="utf-8"
+    )
+
+    for slug in ("alpha_one", "alpha_two"):
+        wiki.add_or_update_page(
+            slug=slug,
+            title=slug,
+            content="card",
+            metadata={"related": ["target"]},
+        )
+
+    text = (tmp_path / "target.md").read_text(encoding="utf-8")
+    assert "[[alpha_one]]" in text
+    assert "[[alpha_two]]" in text
+    # The target body must still be intact (not replaced by a stale copy).
+    assert "body" in text
+    assert text.startswith("---")

@@ -13,10 +13,27 @@ import os
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional, Tuple
+import uuid as _uuid
 
 from loguru import logger
 
 from aiminer.core.settings import build_settings
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    """Write JSON via a temp file + os.replace.
+
+    `open(path, "w")` truncates first: a SIGKILL/disk-full mid-dump left a
+    previously good job file unparseable, and `load_*_job` then silently
+    dropped it from the UI.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{_uuid.uuid4().hex}.tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
 
 
 def _settings():
@@ -183,10 +200,7 @@ def strategy_id_for(
 
 
 def persist_job(job_id: str, payload: Dict[str, Any]) -> None:
-    manual_dir = _manual_dir()
-    manual_dir.mkdir(parents=True, exist_ok=True)
-    with open(manual_dir / f"{job_id}.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(_manual_dir() / f"{job_id}.json", payload)
 
 
 def load_job(job_id: str) -> Optional[Dict[str, Any]]:
@@ -223,10 +237,7 @@ def list_jobs(include_returns: bool = False) -> List[Dict[str, Any]]:
 
 
 def persist_strategy_job(strategy_id: str, payload: Dict[str, Any]) -> None:
-    strategy_dir = _strategy_dir()
-    strategy_dir.mkdir(parents=True, exist_ok=True)
-    with open(strategy_dir / f"{strategy_id}.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(_strategy_dir() / f"{strategy_id}.json", payload)
 
 
 def load_strategy_job(strategy_id: str) -> Optional[Dict[str, Any]]:
@@ -240,10 +251,7 @@ def load_strategy_job(strategy_id: str) -> Optional[Dict[str, Any]]:
 
 
 def persist_strategy_cache(cache_key: str, payload: Dict[str, Any]) -> None:
-    cache_dir = _strategy_cache_dir()
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    with open(cache_dir / f"{cache_key}.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(_strategy_cache_dir() / f"{cache_key}.json", payload)
 
 
 def load_strategy_cache(cache_key: str) -> Optional[Dict[str, Any]]:
@@ -440,6 +448,9 @@ def run_manual_backtest(
                 "market_mode": market_mode,
                 "market_profile": market_profile,
                 "market_profiles": market_profiles or [market_profile],
+                # Honoured by build_evaluator; this used to be dropped, so the
+                # universe selector silently backtested the profile default.
+                "market": market,
                 "local_data_path": local_data_path,
                 "local_data_layout": local_data_layout,
                 "market_start": start_date,

@@ -60,7 +60,11 @@ class TestSettings(unittest.TestCase):
             cwd = os.getcwd()
             os.chdir(tmpdir)
             try:
-                with patch("aiminer.core.settings.load_dotenv"):
+                # Anchor the project-root fallbacks to the empty temp dir so
+                # the repo's bundled sample data cannot satisfy the request.
+                with patch("aiminer.core.settings.load_dotenv"), patch(
+                    "aiminer.core.settings._PROJECT_ROOT", Path(tmpdir)
+                ):
                     with self.assertRaises(ValueError):
                         build_settings({"data_backend": "local"})
             finally:
@@ -138,3 +142,56 @@ class TestSettings(unittest.TestCase):
     def test_invalid_reasoning_effort_raises_value_error(self):
         with self.assertRaises(ValueError):
             build_settings({"llm_reasoning_effort": "extreme"})
+
+
+class TestSettingsEnvPrecedence(unittest.TestCase):
+    @patch.dict(os.environ, {"USE_GPU": "1"}, clear=True)
+    def test_use_gpu_env_is_read(self):
+        with patch("aiminer.core.settings.load_dotenv"):
+            settings = build_settings({"data_backend": "ricequant"})
+        self.assertTrue(settings.use_gpu)
+
+    @patch.dict(os.environ, {"AIMINER_MARKET_MODE": "batch"}, clear=True)
+    def test_market_mode_env_is_read(self):
+        with patch("aiminer.core.settings.load_dotenv"):
+            settings = build_settings({"data_backend": "ricequant"})
+        self.assertEqual(settings.market_mode, "batch")
+
+    @patch.dict(os.environ, {"AIMINER_DISABLE_EARLY_STOP": "1"}, clear=True)
+    def test_explicit_false_beats_env(self):
+        with patch("aiminer.core.settings.load_dotenv"):
+            settings = build_settings(
+                {"data_backend": "ricequant", "disable_early_stop": False}
+            )
+        self.assertFalse(settings.disable_early_stop)
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_bundled_futures_path_is_found_from_any_cwd(self):
+        """Repo-relative candidates are anchored to the project root."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project = Path(tmpdir) / "project"
+            bundled = (
+                project
+                / "src-tauri/resources/market_data/local_futures"
+                / "dominant/1d"
+            )
+            bundled.mkdir(parents=True)
+            (bundled / "IF.parquet").write_bytes(b"placeholder")
+            unrelated = Path(tmpdir) / "elsewhere"
+            unrelated.mkdir()
+
+            cwd = os.getcwd()
+            os.chdir(unrelated)
+            try:
+                with patch("aiminer.core.settings.load_dotenv"), patch(
+                    "aiminer.core.settings._PROJECT_ROOT", project
+                ):
+                    settings = build_settings({"data_backend": "local"})
+            finally:
+                os.chdir(cwd)
+
+        self.assertEqual(settings.market_profile, "futures")
+        self.assertTrue(
+            settings.local_data_path.endswith("dominant/1d"),
+            settings.local_data_path,
+        )

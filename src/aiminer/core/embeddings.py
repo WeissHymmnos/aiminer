@@ -77,7 +77,14 @@ def resolve_embedding_device(use_gpu: bool = False) -> str:
 def _use_forced_local(embedding_provider: str | None) -> bool:
     if (embedding_provider or "").strip().lower() == "local":
         return True
-    return os.getenv("USE_LOCAL_EMBEDDING", "false").lower() == "true"
+    # Accept 1/true/yes/on like every other boolean env in the project;
+    # `== "true"` silently ignored USE_LOCAL_EMBEDDING=1.
+    return os.getenv("USE_LOCAL_EMBEDDING", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def resolve_embedding_backend(

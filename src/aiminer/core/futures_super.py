@@ -421,7 +421,13 @@ def compute_factor_panel(
             ev.compute_factors()
             computed.append(ev.factor_data.iloc[:, 0].rename(expr))
             names.append(expr)
-        except Exception:
+        except Exception as exc:
+            # Silently dropping 9 of 10 expressions reported a 1-factor book
+            # as if that were the intended universe.
+            logger.warning(
+                f"[FuturesSuper] dropping uncomputable expression "
+                f"{expr[:60]!r}: {exc}"
+            )
             continue
     if not computed:
         raise RuntimeError("All selected factor expressions failed to compute")

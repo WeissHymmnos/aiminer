@@ -19,6 +19,9 @@ class EvaluationConfig:
     local_data_layout: str = "auto"
     market_start: str | None = None
     market_end: str | None = None
+    # Explicit universe override (e.g. the manual-backtest market selector).
+    # None keeps the profile default.
+    market: str | None = None
     # Train/valid/test boundaries. ``None`` lets the evaluator pick defaults
     # (see aiminer.core.alphaeval.holdout.resolve_split_dates).
     valid_split_date: str | None = None
@@ -40,6 +43,22 @@ def resolve_data_backend(
         "parquet": "local",
     }
     return aliases.get(backend, backend)
+
+
+def _float_or(*values: Any, default: float) -> float:
+    """First non-None value as float; an explicit 0.0 must survive.
+
+    `float(get("impact_gamma") or ... or 0.1)` turned the documented
+    "impact_gamma=0 disables impact" switch into 0.1.
+    """
+    for value in values:
+        if value is None or value == "":
+            continue
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            continue
+    return default
 
 
 def evaluation_config_from_mapping(
@@ -78,6 +97,7 @@ def evaluation_config_from_mapping(
         market_profiles=market_profiles,
         local_data_path=get("local_data_path"),
         local_data_layout=(get("local_data_layout") or "auto").strip().lower(),
+        market=get("market") or get("benchmark") or None,
         market_start=get("market_start") or get("market_analysis_start_date"),
         market_end=get("market_end") or get("market_analysis_end_date"),
         valid_split_date=get("valid_split_date")
@@ -95,13 +115,15 @@ def evaluation_config_from_mapping(
         )
         .strip()
         .lower(),
-        impact_gamma=float(
-            get("impact_gamma") or os.environ.get("AIMINER_IMPACT_GAMMA") or 0.1
+        impact_gamma=_float_or(
+            get("impact_gamma"),
+            os.environ.get("AIMINER_IMPACT_GAMMA"),
+            default=0.1,
         ),
-        portfolio_value=float(
-            get("portfolio_value")
-            or os.environ.get("AIMINER_PORTFOLIO_VALUE")
-            or 1e7
+        portfolio_value=_float_or(
+            get("portfolio_value"),
+            os.environ.get("AIMINER_PORTFOLIO_VALUE"),
+            default=1e7,
         ),
     )
 
@@ -134,7 +156,7 @@ def build_evaluator(
             factor_expressions=factor_expressions,
             test_start_date=start_date,
             test_end_date=end_date,
-            market=profile.default_market,
+            market=config.market or profile.default_market,
             daily_normalize=daily_normalize,
             engine=config.evaluation_engine,
             valid_split_date=config.valid_split_date,
@@ -182,7 +204,8 @@ def build_evaluator(
         market_name = (
             "LOCAL_MIXED"
             if config.market_mode == "mixed"
-            else get_market_profile(market_profiles[0]).default_market
+            else config.market
+            or get_market_profile(market_profiles[0]).default_market
         )
         return LocalDataEval(
             factor_expressions=factor_expressions,

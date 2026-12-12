@@ -375,6 +375,8 @@ def main(args=None):
                     "hypothesis": final_state.get("hypothesis_description"),
                     "code": final_state.get("code_expression"),
                     "metrics": final_state.get("backtest_metrics"),
+                    "holdout_metrics": final_state.get("holdout_metrics")
+                    or {},
                     "returns": final_state.get("daily_returns"),
                     "plot_paths": final_state.get("plot_paths", {}),
                 }

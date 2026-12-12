@@ -11,6 +11,7 @@ Preferred sources, in order:
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -452,6 +453,69 @@ def default_contract_dirs() -> list[Path]:
     ]
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _source_cache_path(
+    source: Path | str, base_name: str, repo_cache: Path
+) -> Path:
+    """Cache path that depends on the requested source.
+
+    The fixed default names meant `--data-path /other/book` quietly returned
+    the previously cached book (dates were filtered after the wrong panel had
+    been loaded). Bundled/repo sources keep the historical name so existing
+    caches stay valid; any other source gets a short digest suffix.
+    """
+    try:
+        Path(source).resolve().relative_to(_REPO_ROOT)
+    except ValueError:
+        digest = hashlib.md5(
+            str(Path(source).resolve()).encode("utf-8")
+        ).hexdigest()[:8]
+        stem, _, suffix = base_name.rpartition(".")
+        return repo_cache / f"{stem}_{digest}.{suffix}"
+    return repo_cache / base_name
+
+
+def apply_point_in_time_liquidity_screen(
+    panel: pd.DataFrame,
+    *,
+    min_days: int = 60,
+    min_median_volume: float = 5000.0,
+    window: int = 60,
+) -> pd.DataFrame:
+    """Drop illiquid instrument-days using only information available then.
+
+    The previous screen computed `n`/median volume over the *whole* sample and
+    applied it to every date: a contract that traded heavily in 2018 but died
+    by 2020 was kept for the early universe (survivorship), and one that only
+    became liquid in 2022 was tradable in 2016 with stale-price returns.
+
+    Each row is kept only when, as of that date, the instrument has at least
+    `min_days` observations and its trailing median volume reaches
+    `min_median_volume` within the lookback window.
+    """
+    if panel is None or panel.empty:
+        return panel
+    if min_days <= 0 and min_median_volume <= 0:
+        return panel
+    lookback = max(int(window), int(min_days), 1)
+    out = panel.sort_values(["instrument", "datetime"]).copy()
+    grouped = out.groupby("instrument", sort=False, group_keys=False)
+    trailing_n = grouped["volume"].transform(
+        lambda series: series.notna().rolling(lookback, min_periods=1).sum()
+    )
+    trailing_vol = grouped["volume"].transform(
+        lambda series: series.rolling(lookback, min_periods=1).median()
+    )
+    keep = pd.Series(True, index=out.index)
+    if min_days > 0:
+        keep &= trailing_n >= min_days
+    if min_median_volume > 0:
+        keep &= trailing_vol >= min_median_volume
+    return out.loc[keep].reset_index(drop=True)
+
+
 def load_contract_panel(
     explicit: str | os.PathLike[str] | None = None,
     *,
@@ -482,7 +546,9 @@ def load_contract_panel(
     dest = (
         Path(cache_path).expanduser()
         if cache_path
-        else repo_cache / ("cn_futures_contracts_1d.parquet")
+        else _source_cache_path(
+            found, "cn_futures_contracts_1d.parquet", repo_cache
+        )
     )
     if dest.exists():
         panel = _finalize_panel(pd.read_parquet(dest))
@@ -507,14 +573,13 @@ def load_contract_panel(
         if not frames:
             raise FileNotFoundError(f"No contract frames under {found}")
         panel = _finalize_panel(pd.concat(frames, ignore_index=True))
-        # liquidity screen on the full history, then persist
-        stats = panel.groupby("instrument").agg(
-            n=("datetime", "size"), vol=("volume", "median")
+        # Point-in-time liquidity screen, then persist. Masking uses only
+        # trailing data, so caching the result stays valid for any sub-range.
+        panel = apply_point_in_time_liquidity_screen(
+            panel,
+            min_days=min_days,
+            min_median_volume=min_median_volume,
         )
-        keep = stats[
-            (stats["n"] >= min_days) & (stats["vol"] >= min_median_volume)
-        ].index
-        panel = panel[panel["instrument"].isin(keep)].copy()
         dest.parent.mkdir(parents=True, exist_ok=True)
         panel.to_parquet(dest, index=False)
         meta = {
@@ -568,7 +633,9 @@ def load_all_zip_contracts_panel(
     dest = (
         Path(cache_path).expanduser()
         if cache_path
-        else repo_cache / ("cn_futures_all_contracts_1d.parquet")
+        else _source_cache_path(
+            daily_zip, "cn_futures_all_contracts_1d.parquet", repo_cache
+        )
     )
     if dest.exists():
         panel = _finalize_panel(pd.read_parquet(dest))
@@ -591,13 +658,11 @@ def load_all_zip_contracts_panel(
         if not frames:
             raise ValueError(f"No contracts in {daily_zip}")
         panel = _finalize_panel(pd.concat(frames, ignore_index=True))
-        stats = panel.groupby("instrument").agg(
-            n=("datetime", "size"), vol=("volume", "median")
+        panel = apply_point_in_time_liquidity_screen(
+            panel,
+            min_days=min_days,
+            min_median_volume=min_median_volume,
         )
-        keep = stats[
-            (stats["n"] >= min_days) & (stats["vol"] >= min_median_volume)
-        ].index
-        panel = panel[panel["instrument"].isin(keep)].copy()
         dest.parent.mkdir(parents=True, exist_ok=True)
         panel.to_parquet(dest, index=False)
         meta = {
@@ -646,7 +711,9 @@ def load_futures_panel(
     dest = (
         Path(cache_path).expanduser()
         if cache_path
-        else repo_cache / ("cn_futures_dominant_1d.parquet")
+        else _source_cache_path(
+            source["path"], "cn_futures_dominant_1d.parquet", repo_cache
+        )
     )
 
     if kind == "cache":
@@ -778,7 +845,9 @@ def load_intraday_panel(
     dest = (
         Path(cache_path).expanduser()
         if cache_path
-        else repo_cache / (f"cn_futures_dominant_{rule}.parquet")
+        else _source_cache_path(
+            found, f"cn_futures_dominant_{rule}.parquet", repo_cache
+        )
     )
     if dest.exists():
         panel = _finalize_panel(pd.read_parquet(dest))

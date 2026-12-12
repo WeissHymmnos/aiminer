@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-13 04:05 - 第二轮缺陷复查（wiki/RAG/agents/futures）+ 12 组修复
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 覆盖上一轮未审计的模块（wiki/RAG/settings/portfolio/agents/futures/orthogonalization），修掉会污染研究结论或丢数据的缺陷 |
+| 触发来源 | 用户要求“全面检查错误，优化改进项目”（续） |
+| 涉及模块 | `core/{wiki,rag,embeddings,settings,portfolio,yfutures_panel,futures_super,orthogonalization,agent_result,evaluator_factory,manual_runner}.py`、`agents/summary_agent.py`、`pool_io.py`、`scheduler.py`、`core/constants.py`、`main.py` |
+| 复现方式 | 2 个 reviewer 子代理只读审计；主线程逐条回源码复核。误报/需产品决策项（安全默认、roll 成本模型）不盲改，记入剩余风险 |
+| 修改摘要 | ① **角色标签被改写**：`pool_io` 与 `hybrid_knowledge` 仍按“长度>20”把任意长角色名改写成“遗传交叉”，导致池内/ wiki 标签错标；抽出 `core.constants.normalize_role_label` 作为唯一实现（scheduler/agent_result 原两处也改为委托）。② **最佳因子串号**：`agent_result.factor_result_view` 用 `or` 链取 returns/plot_paths，最佳快照为空时会取到**最后一轮**的序列，去相关/负 IC 反向/图表全部错位；改为按“键是否存在”取值，且策略产物只在同一 iteration 时才附加。③ **NaN 权重**：`portfolio.calculate_inverse_volatility_weights` 对零波动因子产生 inf→NaN 全部权重（并写成非法 JSON）；改为 eps+等权回退，NaN 分散度比率也修正。④ **SQLite 写入 numpy 标量变 BLOB**：`persist_alpha_pool_rows` 的 dict returns 分支绕过序列化，且 `np.float32` 被 sqlite3 按 buffer 协议写成 4 字节 BLOB（IC 不可读）；统一 `_as_float/_as_int/_json_default`。⑤ **备份被清空**：`load_alpha_pool_rows` 读取失败返回 `[]`，随后把 150MB 的 `alpha_pool.json` 覆盖成 `[]`；改为 strict 读取，失败则跳过备份。⑥ **job 文件非原子**：`manual_runner` 的 job/strategy/cache 写盘改 tmp+fsync+`os.replace`。⑦ **OOS IC 永远 0.0000**：`summary_agent` 从 `backtest_metrics` 取 OOS（真正的 OOS 在 `holdout_metrics`，且 `None` 时 `:.4f` 会抛错）；`main.py` 传入 holdout，报告用 `n/a` 渲染缺失值。⑧ **显式 0 被默认值覆盖**：`impact_gamma=0.0`/`portfolio_value=0` 被 `or` 覆盖成 0.1/1e7；改 None 判定。⑨ **market 选择器无效**：`manual_runner` 的 `market` 只进 job_id 从未传给 evaluator；现经 `EvaluationConfig.market` 贯通三种后端。⑩ **配置环境变量**：`USE_GPU`（.env.example 有文档）与 `AIMINER_MARKET_MODE` 从未被读取；显式 `disable_early_stop=False` 被环境变量覆盖；仓库内置数据探测改为相对项目根锚定（任意 CWD 可发现）。⑪ **wiki 数据完整性**：页面/index/migrate 写盘改原子；backlink 的读-改-写加 vault 级文件锁并锁内重读（并行 worker 会互删 backlink/覆盖正文）；`_invalidate_vault_cache` 原本无调用点，写后必失效；不可解码页面改 `errors=replace` 并告警。⑫ **期货面板前视/幸存者偏差**：全样本中位成交量筛选改为 point-in-time 滚动筛选（缓存仍可复用，因掩码只依赖过去）；缓存文件名加入源路径摘要，`--data-path` 换书不再命中旧缓存。⑬ **RAG 存储路径分叉**：默认 `data/chroma_db` 是 CWD 相对，与 readiness 探针的 `SETTINGS.data_path/chroma_db` 不一致；改为从 settings 派生。`USE_LOCAL_EMBEDDING=1/yes/on` 现在被识别。⑭ **杂项**：`orthogonalization` 对 `date` 命名层也做逐日相关（原会退化成混合相关）并显式记录降级；`futures_super` 静默丢弃表达式改为告警 |
+| 验证命令 | `PYTHONPATH=src pytest tests -m "not external and not native" -q`<br>`PYTHONPATH=src pytest -m native -q`<br>`ruff check --no-cache`<br>`python scripts/verify_ci_matrix.py`<br>`cd frontend && npm run build && npm test` |
+| 验证结果 | **3639 passed, 7 skipped, 9 deselected**（本轮新增 22 例：角色标签、快照串号、NaN 权重、numpy/BLOB、备份不被清空、OOS 报告、零值覆盖、market 贯通、settings 优先级、wiki 原子写/缓存失效/并发 backlink、PIT 筛选、缓存键、RAG 路径、embedding env、date 层相关）。native **9 passed, 7 skipped**；ruff 全仓干净；CI matrix `[SUCCESS]` |
+| 剩余风险 | ① `rag.py` 仍以 `count()>0` 判断“已初始化”，中途失败会永久留下不完整知识库（需 Chroma 往返验证后再改）；② 期货 roll 仍未计双边成本（属成本模型决策）；③ `futures_super` 的报告 Sharpe 仍含筛选窗内样本；④ `agent_checkpoint` 恢复不按 `is_simulated` 过滤（manager 已在下游剔除）；⑤ `embeddings.model_tag` 未纳入 `api_base`，换网关可能复用同维度目录；⑥ wiki lint 报告文件仍非原子写（诊断产物）；⑦ `TemplateRenderer.render` 若被接入 HTTP 存在路径拼接风险（当前不可达） |
+| 下一步 | 用真实 Chroma 跑一次“中途失败→重启”验证知识库完整性；决定 roll 成本口径后补测试；TUI 真实终端回归（上一轮遗留） |
+
 ### 2026-12-13 03:03 - 全面缺陷复查（3 路只读审计）+ 19 项修复
 
 | 字段 | 内容 |

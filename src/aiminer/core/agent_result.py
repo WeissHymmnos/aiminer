@@ -4,6 +4,13 @@ from typing import Any
 
 import pandas as pd
 
+from aiminer.core.constants import (
+    ROLE_LABEL_MAX_CHARS as _ROLE_LABEL_MAX_CHARS,
+)
+from aiminer.core.constants import (
+    normalize_role_label,
+)
+
 
 def compact_returns(daily_returns_dict) -> dict:
     if not daily_returns_dict:
@@ -44,85 +51,71 @@ def factor_result_view(final_state: dict) -> dict:
             "ic_direction_label": final_state.get("ic_direction_label"),
             "holdout_metrics": final_state.get("holdout_metrics", {}) or {},
         }
+    # A snapshot only carries factor-level fields. Its empty dict must stay
+    # empty: `or`-chaining fell through to the *last* iteration's returns /
+    # plot_paths, so dedupe, sign orientation and charts mixed two factors.
+    has_snapshot = bool(snapshot)
+    snapshot_iteration = snapshot.get("iteration")
+    same_iteration = (
+        not has_snapshot
+        or snapshot_iteration is None
+        or final_state.get("iteration") is None
+        or str(snapshot_iteration) == str(final_state.get("iteration"))
+    )
+
+    def pick(keys: tuple[str, ...], default: Any) -> Any:
+        for key in keys:
+            if key in snapshot and snapshot[key] is not None:
+                return snapshot[key]
+        for key in keys:
+            if key in final_state and final_state[key] is not None:
+                return final_state[key]
+        return default
+
+    def pick_strategy(key: str, default: Any) -> Any:
+        # Strategy outputs are recorded for the *final* iteration only, so they
+        # may be attached only when the best factor is that same iteration.
+        if key in snapshot and snapshot[key] is not None:
+            return snapshot[key]
+        if same_iteration:
+            return final_state.get(key, default)
+        return default
+
     return {
-        "iteration": snapshot.get("iteration", final_state.get("iteration")),
-        "hypothesis": snapshot.get("hypothesis")
-        or snapshot.get("hypothesis_name"),
-        "code": snapshot.get("code") or snapshot.get("code_expression"),
-        "metrics": snapshot.get("metrics")
-        or snapshot.get("backtest_metrics")
-        or final_state.get("backtest_metrics", {})
-        or {},
-        "returns": snapshot.get("returns")
-        or snapshot.get("daily_returns")
-        or final_state.get("daily_returns", {})
-        or {},
-        "plot_paths": snapshot.get("plot_paths")
-        or final_state.get("plot_paths", {})
-        or {},
-        "strategy_candidates": snapshot.get(
-            "strategy_candidates", final_state.get("strategy_candidates", [])
+        "iteration": pick(("iteration",), final_state.get("iteration")),
+        "hypothesis": pick(("hypothesis", "hypothesis_name"), None),
+        "code": pick(("code", "code_expression"), None),
+        "metrics": pick(("metrics", "backtest_metrics"), {}),
+        "returns": pick(("returns", "daily_returns"), {}),
+        "plot_paths": pick(("plot_paths",), {}),
+        "strategy_candidates": pick_strategy("strategy_candidates", []),
+        "strategy_results": pick_strategy("strategy_results", []),
+        "best_strategy_result": pick_strategy("best_strategy_result", None),
+        "best_strategy_config": pick_strategy("best_strategy_config", None),
+        "best_strategy_metrics": pick_strategy("best_strategy_metrics", None),
+        "best_strategy_id": pick_strategy("best_strategy_id", None),
+        "strategy_daily_returns": pick_strategy(
+            "strategy_daily_returns", {}
         ),
-        "strategy_results": snapshot.get(
-            "strategy_results", final_state.get("strategy_results", [])
+        "selection_score": pick_strategy("selection_score", 0.0),
+        "execution_style": pick_strategy("execution_style", None),
+        "strategy_failure_reason": pick_strategy(
+            "strategy_failure_reason", None
         ),
-        "best_strategy_result": snapshot.get(
-            "best_strategy_result", final_state.get("best_strategy_result")
-        ),
-        "best_strategy_config": snapshot.get(
-            "best_strategy_config", final_state.get("best_strategy_config")
-        ),
-        "best_strategy_metrics": snapshot.get(
-            "best_strategy_metrics", final_state.get("best_strategy_metrics")
-        ),
-        "best_strategy_id": snapshot.get(
-            "best_strategy_id", final_state.get("best_strategy_id")
-        ),
-        "strategy_daily_returns": snapshot.get(
-            "strategy_daily_returns",
-            final_state.get("strategy_daily_returns", {}),
-        ),
-        "selection_score": snapshot.get(
-            "selection_score", final_state.get("selection_score", 0.0)
-        ),
-        "execution_style": snapshot.get(
-            "execution_style", final_state.get("execution_style")
-        ),
-        "strategy_failure_reason": snapshot.get(
-            "strategy_failure_reason",
-            final_state.get("strategy_failure_reason"),
-        ),
-        "is_effective": snapshot.get(
-            "is_effective", final_state.get("is_effective", False)
-        ),
-        "is_simulated": snapshot.get(
-            "is_simulated", final_state.get("is_simulated", False)
-        ),
-        "ic_direction": snapshot.get(
-            "ic_direction", final_state.get("ic_direction")
-        ),
-        "ic_direction_label": snapshot.get(
-            "ic_direction_label", final_state.get("ic_direction_label")
-        ),
-        "holdout_metrics": snapshot.get("holdout_metrics")
-        or final_state.get("holdout_metrics", {})
-        or {},
+        "is_effective": pick(("is_effective",), False),
+        "is_simulated": pick(("is_simulated",), False),
+        "ic_direction": pick(("ic_direction",), None),
+        "ic_direction_label": pick(("ic_direction_label",), None),
+        "holdout_metrics": pick(("holdout_metrics",), {}),
     }
 
 
-ROLE_LABEL_MAX_CHARS = 80
+ROLE_LABEL_MAX_CHARS = _ROLE_LABEL_MAX_CHARS
 
 
 def _normalize_role_for_result(role_prompt: str | None) -> str | None:
     """Keep the submitted role label; never re-attribute a run by length."""
-    if not role_prompt:
-        return role_prompt
-    text = str(role_prompt).strip()
-    if not text:
-        return text
-    if len(text) <= ROLE_LABEL_MAX_CHARS:
-        return text
-    return text[: ROLE_LABEL_MAX_CHARS - 1].rstrip() + "…"
+    return normalize_role_label(role_prompt)
 
 
 def state_to_agent_result(

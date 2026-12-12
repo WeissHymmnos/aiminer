@@ -80,3 +80,25 @@ def test_repair_deletes_unhealthy_collection(tmp_path, monkeypatch):
 
     assert deleted == ["experiences"]
     assert quarantined == []
+
+
+def test_rag_module_derives_store_dirs_from_settings_data_dir(
+    tmp_path, monkeypatch
+):
+    """The live store must live under AIMINER_DATA_DIR, like the probe assumes."""
+    data_dir = tmp_path / "custom_data"
+    monkeypatch.setenv("AIMINER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AIMINER_DISABLE_CHROMA", "1")
+
+    rag = RAGModule()
+
+    assert rag.db_dir.startswith(str(data_dir / "chroma_db"))
+    assert rag.docs_dir == str(data_dir / "rag_docs")
+
+
+def test_use_local_embedding_accepts_one_and_yes(monkeypatch):
+    from aiminer.core.embeddings import resolve_embedding_backend
+
+    for value in ("1", "yes", "TRUE", "on"):
+        monkeypatch.setenv("USE_LOCAL_EMBEDDING", value)
+        assert resolve_embedding_backend(None)["mode"] == "local", value

@@ -74,6 +74,34 @@
 - `swarm_runs` 表仍无读者、`detect_stale_runs` 未被调用。
 - 既有 `results/` 中被噪声覆盖的历史图表不可恢复，需重跑生成。
 
+## 2026-12-13 第二轮缺陷复查（已完成）
+
+覆盖上一轮未审计模块（wiki / RAG / settings / portfolio / agents / futures / orthogonalization）后修复：
+
+| 严重度 | 缺陷 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| P0 | wiki backlink 读-改-写无锁 | 并行 worker 互删 backlink，甚至用旧快照覆盖整页 | ✅ 已修（vault 文件锁 + 锁内重读 + 原子替换） |
+| P0 | `alpha_pool.ic` 等写入 `np.float32` → SQLite BLOB | IC 不可读，JSON 备份无法编码、整批回滚 | ✅ 已修（统一数值/JSON 归一化） |
+| P0 | `alpha_pool.json` 在读取失败时被写成 `[]` | 150MB 历史备份被清空 | ✅ 已修（strict 读取，失败跳过） |
+| P0 | 期货面板用**全样本**中位成交量筛选 | 幸存者偏差 + 前视偏差，默认 CLI 路径即受影响 | ✅ 已修（point-in-time 滚动筛选） |
+| P1 | 最佳因子快照为空时回落到最后一轮 returns/plot_paths | 去相关/负 IC 反向/图表串到别的因子 | ✅ 已修（按键存在性取值） |
+| P1 | 策略产物无条件附加到最佳因子 | 用别的 iteration 的策略配置回测 | ✅ 已修（仅同 iteration） |
+| P1 | 零波动因子 → 全部权重 NaN 并入库 | 组合/前端 JSON 非法 | ✅ 已修（等权回退 + isfinite 守卫） |
+| P1 | 长角色名被改写成“遗传交叉” | 池/wiki 角色归属错误 | ✅ 已修（唯一 `normalize_role_label`） |
+| P1 | `market` 选择器从未传给 evaluator | UI 选的指数被忽略 | ✅ 已修（贯通 EvaluationConfig） |
+| P1 | 报告 OOS IC 恒为 0.0000 / None 时抛错 | 研究报告失真 | ✅ 已修（读 holdout + n/a） |
+| P1 | `impact_gamma=0`/`portfolio_value=0` 被默认值覆盖 | 无法关闭冲击成本 | ✅ 已修（None 判定） |
+| P1 | `USE_GPU`/`AIMINER_MARKET_MODE` 从不读取；显式 False 被环境覆盖 | 配置无效 | ✅ 已修 |
+| P1 | wiki 页面/index 非原子写 | 中断后半页 frontmatter 失效 | ✅ 已修（tmp + os.replace） |
+| P1 | `_invalidate_vault_cache` 无调用点 | 同实例 `lint()` 读到写前状态 | ✅ 已修 |
+| P1 | RAG 存储默认 CWD 相对，与 readiness 探针分叉 | 实际库与探针/备份目录不一致 | ✅ 已修（从 settings 派生） |
+| P2 | `manual_runner` job/strategy/cache 非原子写 | SIGKILL 后历史 job 消失 | ✅ 已修 |
+| P2 | `date` 命名时间层退化成混池相关 | 相关系数虚高触发误剔除 | ✅ 已修 |
+| P2 | `futures_super` 静默丢弃表达式；缓存键忽略源路径 | 1 因子组合被当作预期；换书命中旧缓存 | ✅ 已修 |
+| P2 | `USE_LOCAL_EMBEDDING=1/yes/on` 不生效；内置数据探测依赖 CWD | 配置/启动行为不可预期 | ✅ 已修 |
+
+**本轮未改（明确记录）**：RAG “count()>0 即视为完整”的初始化标记（需真实 Chroma 往返验证）；期货 roll 双边成本模型；`futures_super` 的筛选窗内计分；`agent_checkpoint` 的 simulated 恢复门控；`model_tag` 未含 `api_base`；wiki lint 报告非原子写；`TemplateRenderer` 路径拼接待接入时收紧。
+
 ## P0：结果正确性与运行稳定性
 
 ### P0-1 本地/QLib 后端不得被 robustness 失败降级为模拟结果

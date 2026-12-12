@@ -109,29 +109,55 @@ def _contains_local_data_files(path: Path) -> bool:
     )
 
 
+# settings.py lives at <root>/src/aiminer/core/settings.py
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _resolve_project_path(path: Path) -> Path:
+    """Anchor a relative candidate to the project root, not the CWD."""
+    return path if path.is_absolute() else (_PROJECT_ROOT / path)
+
+
 def _default_local_data_path(data_dir: str, market_profile: str) -> str | None:
     data_root = Path(data_dir)
     candidates: list[Path] = []
     if market_profile == "futures":
         candidates.extend(
             [
-                Path("../llm/data/local_futures/dominant/1d"),
-                Path("../llm/data/local_futures/contracts/1d"),
+                # An explicit data root always wins over bundled samples.
                 data_root / "local_futures" / "dominant" / "1d",
                 data_root / "local_futures" / "contracts" / "1d",
-                Path(
-                    "src-tauri/resources/market_data/local_futures/dominant/1d"
+                # Repo/packaging-relative fallbacks: anchored to the project
+                # root so they are found when launched from another CWD.
+                _resolve_project_path(
+                    Path("../llm/data/local_futures/dominant/1d")
                 ),
-                Path(
-                    "src-tauri/resources/market_data/local_futures/contracts/1d"
+                _resolve_project_path(
+                    Path("../llm/data/local_futures/contracts/1d")
                 ),
-                Path(
-                    "local-dist/AIMiner.AppDir/usr/lib/app/market_data/"
-                    "local_futures/dominant/1d"
+                _resolve_project_path(
+                    Path(
+                        "src-tauri/resources/market_data/local_futures/"
+                        "dominant/1d"
+                    )
                 ),
-                Path(
-                    "local-dist/AIMiner.AppDir/usr/lib/app/market_data/"
-                    "local_futures/contracts/1d"
+                _resolve_project_path(
+                    Path(
+                        "src-tauri/resources/market_data/local_futures/"
+                        "contracts/1d"
+                    )
+                ),
+                _resolve_project_path(
+                    Path(
+                        "local-dist/AIMiner.AppDir/usr/lib/app/market_data/"
+                        "local_futures/dominant/1d"
+                    )
+                ),
+                _resolve_project_path(
+                    Path(
+                        "local-dist/AIMiner.AppDir/usr/lib/app/market_data/"
+                        "local_futures/contracts/1d"
+                    )
                 ),
             ]
         )
@@ -470,7 +496,9 @@ def build_settings(
         or _normalize_str(os.getenv("AIMINER_CODEX_REASONING_EFFORT"))
         or _normalize_str(os.getenv("AIMINER_LLM_REASONING_EFFORT")),
         "embedding_provider": embedding_provider,
-        "market_mode": _normalize_str(overrides.get("market_mode")) or "single",
+        "market_mode": _normalize_str(overrides.get("market_mode"))
+        or _normalize_str(os.getenv("AIMINER_MARKET_MODE"))
+        or "single",
         "market_profile": market_profile,
         "market_profiles": market_profiles,
         "local_data_path": local_data_path,
@@ -479,16 +507,24 @@ def build_settings(
         "market_start": _normalize_str(overrides.get("market_start")),
         "market_end": _normalize_str(overrides.get("market_end")),
         "market_lookback": overrides.get("market_lookback", 60),
-        "use_gpu": _coerce_bool(overrides.get("use_gpu"), default=False),
+        # `USE_GPU` is documented in .env.example but was never read.
+        "use_gpu": _coerce_bool(
+            overrides.get("use_gpu")
+            if overrides.get("use_gpu") is not None
+            else os.getenv("USE_GPU"),
+            default=False,
+        ),
         "rebuild_rag": _coerce_bool(
             overrides.get("rebuild_rag"), default=False
         ),
         "wiki_bootstrap": _coerce_bool(
             overrides.get("wiki_bootstrap"), default=False
         ),
+        # An explicit False must not be overridden by an ambient env var.
         "disable_early_stop": _coerce_bool(
             overrides.get("disable_early_stop")
-            or os.getenv("AIMINER_DISABLE_EARLY_STOP"),
+            if overrides.get("disable_early_stop") is not None
+            else os.getenv("AIMINER_DISABLE_EARLY_STOP"),
             default=False,
         ),
         "verbose": _coerce_bool(overrides.get("verbose"), default=False),

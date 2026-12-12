@@ -83,8 +83,8 @@ def chroma_sqlite_summary(db_root: str, model_tag: str) -> Dict[str, object]:
 class RAGModule:
     def __init__(
         self,
-        db_dir: str = "data/chroma_db",
-        docs_dir: str = "data/rag_docs",
+        db_dir: str | None = None,
+        docs_dir: str | None = None,
         rebuild: bool = False,
         embedding_provider: str = None,
         use_gpu: bool = False,
@@ -98,6 +98,11 @@ class RAGModule:
         self.settings = settings or build_settings(
             {"use_gpu": use_gpu, "embedding_provider": embedding_provider}
         )
+        # Derive the defaults from the configured data dir: a CWD-relative
+        # "data/chroma_db" wrote the live store somewhere the readiness probe
+        # (SETTINGS.data_path / "chroma_db") never looked.
+        db_dir = db_dir or str(self.settings.data_path / "chroma_db")
+        docs_dir = docs_dir or str(self.settings.data_path / "rag_docs")
         self.docs_dir = docs_dir
         self.rebuild = rebuild
         os.makedirs(self.docs_dir, exist_ok=True)

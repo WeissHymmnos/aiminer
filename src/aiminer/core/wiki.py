@@ -1,8 +1,16 @@
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 import os
+from pathlib import Path
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, Iterator, List, Optional, Tuple, cast
+import uuid
+
+try:  # POSIX-only; the vault lock degrades to the in-process lock elsewhere.
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 import chromadb
 from chromadb.utils.embedding_functions import (
@@ -19,6 +27,42 @@ from aiminer.core.settings import AiminerSettings, build_settings
 # --- Frontmatter Helpers ---
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+
+
+def _atomic_write_text(path: str | Path, text: str) -> None:
+    """Write text via a temp file + os.replace.
+
+    `open(path, "w")` truncates first: an OOM kill or full disk mid-write left
+    a page whose frontmatter no longer parsed (silently degrading to an empty
+    factor card) and whose tail was gone.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, target)
+
+
+@contextmanager
+def _vault_write_lock(vault: str | Path) -> Iterator[None]:
+    """Cross-process lock for read-modify-write on shared vault pages.
+
+    Parallel swarm workers all append backlinks to the same baseline pages, so
+    without this A's stale snapshot overwrites B's update.
+    """
+    lock_path = Path(vault) / ".write.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a", encoding="utf-8") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def _parse_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
@@ -357,9 +401,11 @@ class LLMWiki:
             full_meta[k] = v
 
         # 1. Write the physical Markdown file (source of truth)
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(_dump_frontmatter(full_meta))
-            f.write(content.rstrip() + "\n")
+        _atomic_write_text(
+            file_path,
+            _dump_frontmatter(full_meta) + content.rstrip() + "\n",
+        )
+        self._invalidate_vault_cache()
 
         # 2. Update the Shadow Index (ChromaDB)
         if not getattr(self, "disable_chroma", False):
@@ -457,48 +503,52 @@ class LLMWiki:
                     f"reciprocal link from '{new_slug}'."
                 )
                 continue
-            try:
-                with open(target_path, "r", encoding="utf-8") as f:
-                    text = f.read()
-            except Exception as e:
-                logger.warning(f"[Backlink] Failed to read {target_path}: {e}")
-                continue
-
-            # Already linked back — skip.
-            if re.search(rf"\[\[{re.escape(new_slug)}\]\]", text):
-                continue
-
             backlink_line = f"- [[{new_slug}]] — {new_title}\n"
-            if "## Backlinks" in text:
-                # Append under the existing section (insert before next H2 or EOF)
-                parts = text.split("## Backlinks", 1)
-                head, tail = parts[0], parts[1]
-                # Find the next H2 header in tail
-                next_h2 = re.search(r"\n## ", tail)
-                if next_h2:
-                    insert_at = next_h2.start()
-                    new_tail = (
-                        tail[:insert_at].rstrip()
-                        + "\n"
-                        + backlink_line
-                        + tail[insert_at:]
+            # Read-check-write under a vault-wide lock: parallel workers all
+            # append to the same baseline pages, and a stale snapshot would
+            # erase a peer's backlink (or its whole page body).
+            with _vault_write_lock(self.wiki_vault):
+                try:
+                    with open(target_path, "r", encoding="utf-8") as f:
+                        text = f.read()
+                except Exception as e:
+                    logger.warning(
+                        f"[Backlink] Failed to read {target_path}: {e}"
                     )
-                else:
-                    new_tail = tail.rstrip() + "\n" + backlink_line
-                new_text = head + "## Backlinks" + new_tail
-            else:
-                new_text = (
-                    text.rstrip() + "\n\n## Backlinks\n\n" + backlink_line
-                )
+                    continue
 
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write(new_text)
+                # Already linked back — skip.
+                if re.search(rf"\[\[{re.escape(new_slug)}\]\]", text):
+                    continue
+
+                new_text = self._with_backlink(text, new_slug, new_title)
+                _atomic_write_text(target_path, new_text)
             logger.debug(f"[Backlink] {new_slug} → {target}")
+            continue
+
+    @staticmethod
+    def _with_backlink(text: str, new_slug: str, new_title: str) -> str:
+        backlink_line = f"- [[{new_slug}]] — {new_title}\n"
+        if "## Backlinks" in text:
+            parts = text.split("## Backlinks", 1)
+            head, tail = parts[0], parts[1]
+            next_h2 = re.search(r"\n## ", tail)
+            if next_h2:
+                insert_at = next_h2.start()
+                new_tail = (
+                    tail[:insert_at].rstrip()
+                    + "\n"
+                    + backlink_line
+                    + tail[insert_at:]
+                )
+            else:
+                new_tail = tail.rstrip() + "\n" + backlink_line
+            return head + "## Backlinks" + new_tail
+        return text.rstrip() + "\n\n## Backlinks\n\n" + backlink_line
 
     def _ensure_file(self, path, content):
         if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(content)
+            _atomic_write_text(path, content)
 
     def _read_page_meta(self, path: str) -> Dict[str, Any]:
         try:
@@ -572,8 +622,8 @@ class LLMWiki:
                     f"- [[{e['slug']}]] **{e['title']}**{status}{summary}"
                 )
 
-        with open(self.index_file, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
+        _atomic_write_text(self.index_file, "\n".join(lines) + "\n")
+        self._invalidate_vault_cache()
 
     # --- One-Shot Migration ---
 
@@ -684,9 +734,10 @@ class LLMWiki:
                 touched.append(slug)
                 continue
 
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(_dump_frontmatter(new_meta))
-                f.write(body.lstrip("\n"))
+            _atomic_write_text(
+                path,
+                _dump_frontmatter(new_meta) + body.lstrip("\n"),
+            )
             touched.append(slug)
 
         # Reciprocate backlinks for every migrated page so factor cards show
@@ -743,10 +794,10 @@ class LLMWiki:
             if not os.path.isfile(path):
                 continue
             try:
-                with open(path, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
                     text = f.read()
             except Exception as exc:
-                logger.debug(
+                logger.warning(
                     f"_scan_vault: ignoring unreadable {fn}: {exc}"
                 )
                 continue

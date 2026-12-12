@@ -94,3 +94,26 @@ def test_incremental_ic_no_existing_factors(sample_factor_data):
     assert inc_ic is not None
     assert raw_ic is not None
     assert np.isclose(inc_ic, raw_ic)
+
+
+def test_daily_correlation_uses_a_date_named_level():
+    """A `date`-named time level must not fall back to a pooled correlation."""
+    import pandas as pd
+
+    from aiminer.core.orthogonalization import (
+        compute_cross_sectional_factor_correlation,
+    )
+
+    dates = pd.date_range("2024-01-01", periods=6)
+    instruments = ["A", "B", "C", "D"]
+    index = pd.MultiIndex.from_product(
+        [dates, instruments], names=["date", "instrument"]
+    )
+    base = pd.Series([1.0, 2.0, 3.4, 4.1] * 6, index=index)
+    # Perfectly rank-correlated within every date.
+    same = base * 2.0
+
+    corr = compute_cross_sectional_factor_correlation(base, same)
+
+    assert corr is not None
+    assert abs(corr - 1.0) < 1e-9

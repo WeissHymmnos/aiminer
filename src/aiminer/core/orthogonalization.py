@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+from loguru import logger
 import numpy as np
 import pandas as pd
 
@@ -44,12 +45,20 @@ def compute_cross_sectional_factor_correlation(
     if len(joined) < min_overlap:
         return None
 
-    if (
-        isinstance(joined.index, pd.MultiIndex)
-        and "datetime" in joined.index.names
-    ):
+    time_level = None
+    if isinstance(joined.index, pd.MultiIndex):
+        for candidate in ("datetime", "date", "timestamp"):
+            if candidate in joined.index.names:
+                time_level = candidate
+                break
+        if time_level is None:
+            first_level = joined.index.get_level_values(0)
+            if pd.api.types.is_datetime64_any_dtype(first_level):
+                time_level = joined.index.names[0]
+
+    if time_level is not None:
         daily_corrs = []
-        for _, group in joined.groupby(level="datetime"):
+        for _, group in joined.groupby(level=time_level):
             if (
                 len(group) >= 3
                 and group["new"].nunique() > 1
@@ -62,7 +71,13 @@ def compute_cross_sectional_factor_correlation(
             return None
         return float(np.mean(daily_corrs))
 
-    # Single series fallback
+    # No time level: a pooled rank correlation mixes cross-sectional and
+    # time-series variation and can look spuriously high. Keep the value for
+    # backward compatibility but make the degraded mode visible.
+    logger.debug(
+        "[Orthogonalization] no datetime level in the index; returning a "
+        "pooled (not daily) rank correlation."
+    )
     r = joined["new"].rank().corr(joined["exist"].rank())
     return float(r) if pd.notna(r) else None
 

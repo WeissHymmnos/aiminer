@@ -107,3 +107,55 @@ def test_summary_agent_uses_settings_paths_and_dict_returns(tmp_path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_report_reads_oos_from_holdout_and_renders_na_for_missing(tmp_path):
+    """OOS lives in holdout_metrics; a missing metric must not print 0.0000."""
+    agent = SummaryAgent()
+    agent.report_dir = tmp_path
+
+    with patch("aiminer.agents.summary_agent.ChatPromptTemplate") as mock_prompt:
+        chain = MagicMock()
+        chain.invoke.return_value.content = "analysis"
+        mock_prompt.from_messages.return_value.__or__.return_value = chain
+
+        report_path = agent.generate_markdown_report(
+            {
+                "id": "oos_alpha",
+                "hypothesis": "holdout check",
+                "code": "Rank($close)",
+                "metrics": {"information_coefficient": 0.03},
+                "holdout_metrics": {"oos_ic": 0.017},
+                "returns": {},
+            }
+        )
+
+    content = open(report_path, "r", encoding="utf-8").read()
+    assert "0.0170" in content
+    assert "Out-of-Sample IC (OOS) | n/a" not in content
+
+
+def test_report_renders_na_for_none_oos(tmp_path):
+    agent = SummaryAgent()
+    agent.report_dir = tmp_path
+
+    with patch("aiminer.agents.summary_agent.ChatPromptTemplate") as mock_prompt:
+        chain = MagicMock()
+        chain.invoke.return_value.content = "analysis"
+        mock_prompt.from_messages.return_value.__or__.return_value = chain
+
+        report_path = agent.generate_markdown_report(
+            {
+                "id": "oos_none",
+                "hypothesis": "no holdout",
+                "code": "Rank($close)",
+                "metrics": {
+                    "information_coefficient": 0.03,
+                    "oos_ic": None,
+                },
+                "returns": {},
+            }
+        )
+
+    content = open(report_path, "r", encoding="utf-8").read()
+    assert "Out-of-Sample IC (OOS) | n/a" in content

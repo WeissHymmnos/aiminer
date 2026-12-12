@@ -329,3 +329,66 @@ class TestDsrUnits:
         # Correct per-period DSR for SR_ann=0.5, T=500 is ~0.76; the buggy
         # annualized path returns ~1.0.
         assert 0.60 < dsr < 0.90, dsr
+
+
+class TestPoolIoRobustness:
+    def test_numpy_and_timestamp_payloads_are_serialized(self, tmp_path):
+        """One un-coercible value used to roll back the whole batch."""
+        import pandas as pd
+
+        from aiminer.pool_io import (
+            ensure_alpha_pool_schema,
+            load_alpha_pool_rows,
+            persist_alpha_pool_rows,
+        )
+
+        db = tmp_path / "pool.db"
+        ensure_alpha_pool_schema(db)
+        ts = pd.Timestamp("2024-01-02")
+        factor = {
+            "id": "alpha_numpy",
+            "role": "researcher",
+            "hypothesis": "numpy payload",
+            "code": "Rank($close)",
+            "perf_metric": np.float64(0.05),
+            "metrics": {
+                "information_coefficient": np.float32(0.04),
+                "sharpe": np.float64(1.1),
+            },
+            "returns": {ts: np.float32(0.01)},
+        }
+        factor2 = dict(factor, id="alpha_second")
+
+        persisted = persist_alpha_pool_rows(
+            db, tmp_path / "results", [factor, factor2], run_id="run_np"
+        )
+
+        assert [row["id"] for row in persisted] == [
+            "alpha_numpy",
+            "alpha_second",
+        ]
+        rows = load_alpha_pool_rows(db)
+        assert {row["id"] for row in rows} == {"alpha_numpy", "alpha_second"}
+        assert rows[0]["returns"]
+        assert all(isinstance(v, float) for v in rows[0]["returns"].values())
+
+    def test_failed_read_does_not_wipe_the_json_backup(
+        self, tmp_path, monkeypatch
+    ):
+        import sqlite3
+
+        import aiminer.pool_io as pool_io
+
+        results = tmp_path / "results"
+        results.mkdir()
+        backup = results / "alpha_pool.json"
+        backup.write_text('[{"id": "kept"}]', encoding="utf-8")
+
+        def _explode(*_args, **_kwargs):
+            raise sqlite3.OperationalError("no such column: run_id")
+
+        monkeypatch.setattr(pool_io, "load_alpha_pool_rows", _explode)
+
+        pool_io.write_alpha_pool_json_backup(tmp_path / "pool.db", results)
+
+        assert backup.read_text(encoding="utf-8") == '[{"id": "kept"}]'
