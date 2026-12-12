@@ -211,3 +211,37 @@ def test_backlink_audit_keeps_concurrent_links(tmp_path):
     # The target body must still be intact (not replaced by a stale copy).
     assert "body" in text
     assert text.startswith("---")
+
+
+def test_concurrent_backlinks_are_all_preserved(tmp_path):
+    """8 threads appending to one target must not lose links (RMW lock)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from aiminer.core.wiki import LLMWiki
+
+    wiki = LLMWiki.__new__(LLMWiki)
+    wiki.wiki_vault = str(tmp_path)
+    wiki.index_file = str(tmp_path / "index.md")
+    wiki.log_file = str(tmp_path / "log.md")
+    wiki.disable_chroma = True
+    wiki._batch_mode = True
+
+    (tmp_path / "target.md").write_text(
+        "---\ntitle: Target\n---\nshared body\n", encoding="utf-8"
+    )
+
+    def _write(index: int) -> None:
+        wiki.add_or_update_page(
+            slug=f"card_{index}",
+            title=f"card {index}",
+            content=f"card body {index}",
+            metadata={"related": ["target"]},
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_write, range(8)))
+
+    text = (tmp_path / "target.md").read_text(encoding="utf-8")
+    for index in range(8):
+        assert f"[[card_{index}]]" in text
+    assert "shared body" in text
