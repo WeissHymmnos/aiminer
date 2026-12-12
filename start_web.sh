@@ -216,7 +216,15 @@ ok "全部启动完成. Ctrl+C 退出."
 log "后端日志: tail -f ${BACKEND_LOG}"
 [[ "$MODE" == "dev" ]] && log "前端日志: tail -f ${FRONTEND_LOG}"
 
-# 等任一子进程退出就一并清理
-# `wait -n <pids...>` needs bash >= 5.1; plain `wait -n` works everywhere and
-# the EXIT trap already reaps the remaining children.
-wait -n 2>/dev/null || true
+# 等任一被跟踪的子进程退出就一并清理.
+# 不能用 `wait -n`: 它也会等 `xdg-open` 这类启动器, 后者立刻退出, 于是脚本
+# 直接走 EXIT trap 把后端一起杀掉. `wait -n <pids...>` 需要 bash >= 5.1,
+# 所以这里用轮询, 对 dev(2 个) 与 prod(1 个) 都成立.
+while :; do
+  for pid in "${PIDS[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      exit 0
+    fi
+  done
+  sleep 1
+done
