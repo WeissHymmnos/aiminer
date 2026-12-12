@@ -91,15 +91,45 @@ def start_swarm(
             process_create_time = psutil.Process(process.pid).create_time()
         except psutil.Error:
             pass
-        _write_run_manifest(
-            run_id,
-            {
-                "process_pid": process.pid,
-                "process_create_time": process_create_time,
-                "status": "running",
-            },
-        )
-        _register_run(run_id, process, queue, listener_thread, config_payload)
+        try:
+            _write_run_manifest(
+                run_id,
+                {
+                    "process_pid": process.pid,
+                    "process_create_time": process_create_time,
+                    "status": "running",
+                },
+            )
+            _register_run(
+                run_id, process, queue, listener_thread, config_payload
+            )
+        except Exception:
+            # Never leave an unregistered worker behind: without a manifest
+            # PID + registry entry `stop_swarm` cannot reach it, yet it keeps
+            # mining and writing to the shared DB.
+            try:
+                process.terminate()
+                process.join(timeout=5)
+            except Exception as kill_exc:  # pragma: no cover - defensive
+                logger.warning(
+                    f"[Swarm] failed to terminate orphan worker "
+                    f"{run_id}: {kill_exc}"
+                )
+            try:
+                _write_run_manifest(
+                    run_id,
+                    {
+                        "status": "failed",
+                        "failure_reason": "worker registration failed",
+                        "ended_at": _now_iso(),
+                    },
+                )
+            except Exception as manifest_exc:  # pragma: no cover
+                logger.error(
+                    f"[Swarm] could not record registration failure for "
+                    f"{run_id}: {manifest_exc}"
+                )
+            raise
     threading.Thread(
         target=_wait_run_process,
         args=(run_id, process, queue),

@@ -529,11 +529,14 @@ export function SwarmRunsPage() {
                     disabled={
                       !runStatus.canStop ||
                       runStatus.isStopping ||
-                      stopMutation.isPending
+                      stoppingRunIds.includes(run.run_id)
                     }
                     onClick={() => stopMutation.mutate(run.run_id)}
                   >
-                    {runStatus.isStopping ? 'Stopping...' : 'Stop'}
+                    {runStatus.isStopping ||
+                    stoppingRunIds.includes(run.run_id)
+                      ? 'Stopping...'
+                      : 'Stop'}
                   </button>
                 ) : (
                   <button

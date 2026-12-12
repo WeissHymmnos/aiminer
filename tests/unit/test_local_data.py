@@ -141,3 +141,22 @@ class TestLocalDataLoader(unittest.TestCase):
 
             with pytest.raises(ValueError, match="bad_high_low=1"):
                 load_local_ohlcv(path, market_profile="futures")
+
+
+def test_layout_inference_reads_only_headers(tmp_path, monkeypatch):
+    """infer_layout must not fully parse every candidate file."""
+    import aiminer.core.local_data as local_data
+
+    panel = tmp_path / "panel.csv"
+    panel.write_text(
+        "datetime,instrument,open,high,low,close,volume\n"
+        "2024-01-01,A,1,1,1,1,100\n",
+        encoding="utf-8",
+    )
+
+    def _explode(_path):
+        raise AssertionError("infer_layout must not parse the full file")
+
+    monkeypatch.setattr(local_data, "_read_table", _explode)
+
+    assert local_data.infer_layout(tmp_path) == "panel"

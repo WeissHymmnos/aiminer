@@ -38,6 +38,41 @@
 - Supervisor 若直接 `SIGKILL` uvicorn，FastAPI shutdown hook 仍无法执行；需要由进程管理器提供 graceful timeout。
 - Monaco Editor 引入后仍有较大 chunk，当前只是构建警告，后续可做按语言裁剪或更细粒度 code splitting。
 
+## 2026-12-13 全量缺陷复查轮（已完成）
+
+对后端核心、API/并发、前端/TUI/脚本做了 3 路只读审计，逐条回源码复核后修掉以下缺陷（详见 `regression_log.md` 2026-12-13 03:03 条目）：
+
+| 严重度 | 缺陷 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| P0 | DSR 用年化 Sharpe 但 PSR 按 per-period 缩放 | DSR 恒 ≈1，多重检验校正失效 | ✅ 已修（除 √252 + 新测试） |
+| P0 | 并行全局超时/进程池破裂且零结果仍报 `completed` | 空池被当成成功 run | ✅ 已修（`failure_reason` + 测试） |
+| P0 | robustness 噪声重跑覆盖真实图表 | 报告/Wiki 展示噪声曲线 | ✅ 已修（`.robustness/` 子目录） |
+| P1 | 信号杀死（OOM/segfault/kill -9）记成 operator `stopped` | 崩溃被隐藏 | ✅ 已修（`failed` + signal 原因） |
+| P1 | `import fcntl` 无条件导入 | Windows 上 API 直接无法启动 | ✅ 已修（可选导入 + 降级） |
+| P1 | polars `WMA` 用 EWM、`Count` 丢窗口 | 同表达式两引擎结果不同 | ✅ 已修 + 纳入跨引擎矩阵 |
+| P1 | `/api/results`、`/api/strategies` 全表 fetchall 后切片 | 900MB 库上每次请求全表读取 | ✅ 已修（SQL COUNT + LIMIT/OFFSET） |
+| P1 | `CROSSOVER_TIMEOUT_SECONDS` 从未被引用 | 交叉变异可无限占用线程池 | ✅ 已修（504 超时） |
+| P1 | 请求 `iterations`/`roles` 无上限 | 单次 POST 可排队巨量 swarm | ✅ 已修（边界 + 测试） |
+| P1 | 启动后写 manifest/注册失败会留下不可停止 worker | 孤儿进程继续写库 | ✅ 已修（终止 + 落 failed） |
+| P2 | WebSocket 异常关闭泄漏 socket；`active_run_ids()` 阻塞事件循环 | 句柄泄漏 / 广播卡顿 | ✅ 已修 |
+| P2 | 日志监听线程被单条坏记录杀死 | 丢失终态事件、子进程阻塞 | ✅ 已修 |
+| P2 | `swarm_runs.total_agents` 恒为 0（先注册后 dispatch） | 运行跟踪失真 | ✅ 已修 |
+| P2 | `AlphaEval` NaN turnover 被当真值；单因子 diversity 除 log(1) | 首日 PnL NaN / `inf` | ✅ 已修 |
+| P2 | 本地数据布局推断全量读两遍 | 大目录峰值内存翻倍 | ✅ 已修（只读表头/schema） |
+| P2 | `write_alpha_pool_json_backup` 两份实现 | 列漂移风险 | ✅ 已合并（委托 `pool_io`） |
+| P2 | 前端 token 逐字符提交 | 触发 N 次全量 reset + socket 重连 | ✅ 已修（blur/Enter） |
+| P2 | 前端硬编码作者机器绝对路径 | 其他机器点 Run 必失败 | ✅ 已修（空值 + 服务端默认） |
+| P3 | 脚本/CI：`check_status.sh` 匹配不到 `-m aiminer.manager`、前端就绪超时假成功、CI 不跑 `npm test`、lint 范围与 CI 不一致 | 本地绿/远端红；状态误报 | ✅ 已修 |
+| P3 | TUI 列表无 LIMIT、sqlite 连接不关闭、崩溃日志写 CWD | 大池卡死 / 句柄泄漏 / 只读目录写失败 | ✅ 已修 |
+
+**本轮未改（明确记录）**：
+
+- 未认证默认仍是 fail-open（安全默认属产品决策，且会破坏本地零配置体验）。
+- `wait_for(to_thread(...))` 只能让请求超时返回，线程内工作不会中止；协作式 deadline 待做。
+- `rq_eval` 未知 `$field` 仍回落 `$close`（改报错需先统计手工表达式用量）。
+- `swarm_runs` 表仍无读者、`detect_stale_runs` 未被调用。
+- 既有 `results/` 中被噪声覆盖的历史图表不可恢复，需重跑生成。
+
 ## P0：结果正确性与运行稳定性
 
 ### P0-1 本地/QLib 后端不得被 robustness 失败降级为模拟结果

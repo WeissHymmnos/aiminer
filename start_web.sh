@@ -181,6 +181,13 @@ if [[ "$MODE" == "dev" ]]; then
       tail -30 "${FRONTEND_LOG}" >&2
       exit 1
     fi
+    if [[ $i == 30 ]]; then
+      # The process is alive but never served (cold node_modules, stale
+      # proxy, config error). Do not fall through and "open" a dead URL.
+      err "前端 30s 内未就绪, 看日志:"
+      tail -30 "${FRONTEND_LOG}" >&2
+      exit 1
+    fi
     sleep 1
   done
   URL="http://localhost:${FRONTEND_PORT}"
@@ -210,4 +217,6 @@ log "后端日志: tail -f ${BACKEND_LOG}"
 [[ "$MODE" == "dev" ]] && log "前端日志: tail -f ${FRONTEND_LOG}"
 
 # 等任一子进程退出就一并清理
-wait -n "${PIDS[@]}" 2>/dev/null || true
+# `wait -n <pids...>` needs bash >= 5.1; plain `wait -n` works everywhere and
+# the EXIT trap already reaps the remaining children.
+wait -n 2>/dev/null || true

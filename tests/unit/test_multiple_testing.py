@@ -290,3 +290,42 @@ class TestPortfolioManagerMultipleTesting:
         for r in rows:
             assert r["dsr"] is not None
             assert r["n_trials"] >= 7
+
+
+class TestDsrUnits:
+    """DSR must be computed on the per-period Sharpe, not the annualized one.
+
+    `metrics["sharpe"]` is annualized (mean/std * sqrt(252)) while PSR scales
+    its z-score by sqrt(T-1); feeding the annualized value inflated z by
+    ~sqrt(252) and pinned DSR at ~1.0 for any positive Sharpe.
+    """
+
+    def test_annualized_sharpe_is_deflated_to_per_period(self, tmp_path):
+        from aiminer.persistence import persist_alpha_factors
+
+        # 500 daily returns with essentially zero dispersion in the moments
+        rng = np.random.default_rng(7)
+        rets = rng.normal(0.0004, 0.01, size=500)
+        returns = {
+            f"2020-{i:04d}": float(v) for i, v in enumerate(rets)
+        }
+        factor = {
+            "id": "annualized_sharpe_factor",
+            "hypothesis": "annualized sharpe unit check",
+            "perf_metric": 0.03,
+            "metrics": {"sharpe": 0.5},
+            "returns": returns,
+        }
+        out = persist_alpha_factors(
+            tmp_path / "pool.db",
+            tmp_path / "pool.json",
+            [dict(factor)],
+            run_id="run_dsr",
+            trial_sharpes=[0.5],
+            n_trials=1,
+        )
+        dsr = out[0]["dsr"]
+        assert dsr is not None
+        # Correct per-period DSR for SR_ann=0.5, T=500 is ~0.76; the buggy
+        # annualized path returns ~1.0.
+        assert 0.60 < dsr < 0.90, dsr

@@ -19,6 +19,7 @@ from aiminer.core.agent_checkpoint import (
     load_agent_checkpoints,
 )
 from aiminer.core.alphaeval.multiple_testing import deflated_sharpe_ratio
+from aiminer.core.constants import TRADING_DAYS_PER_YEAR
 from aiminer.core.strategy import ensure_strategy_table
 from aiminer.pool_io import persist_alpha_pool_rows
 
@@ -280,40 +281,17 @@ def backfill_alpha_pool_from_json(
 def write_alpha_pool_json_backup(
     db_path: str | Path, results_path: str | Path
 ) -> None:
-    """Export SQLite alpha_pool to results/alpha_pool.json backup."""
-    output_path = Path(results_path) / "alpha_pool.json"
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            """
-            SELECT id, role, hypothesis, code, ic, rank_ic, report_path,
-                   timestamp, metrics_json, returns_json, is_effective,
-                   perf_metric, selection_score, best_strategy_id,
-                   best_strategy_metrics_json, execution_style, run_id,
-                   agent_id, iteration, evaluation_mode, evaluation_engine,
-                   data_backend, market_mode, market_profile, llm_provider,
-                   llm_model, is_simulated, dsr, n_trials
-            FROM alpha_pool
-            ORDER BY timestamp DESC
-            """
-        ).fetchall()
+    """Export SQLite alpha_pool to results/alpha_pool.json backup.
 
-    records = []
-    for row in rows:
-        item = dict(row)
-        for source, target in (
-            ("metrics_json", "metrics"),
-            ("returns_json", "returns"),
-            ("best_strategy_metrics_json", "best_strategy_metrics"),
-        ):
-            raw = item.pop(source, None)
-            try:
-                item[target] = json.loads(raw) if raw else {}
-            except (json.JSONDecodeError, TypeError):
-                item[target] = {}
-        records.append(item)
+    Single implementation lives in `pool_io`; this wrapper used to duplicate
+    the SQL + JSON decode, so the two copies could drift (and this one would
+    silently drop columns added later).
+    """
+    from aiminer.pool_io import (
+        write_alpha_pool_json_backup as _write_backup,
+    )
 
-    _atomic_write_json(output_path, records)
+    _write_backup(db_path, results_path)
 
 
 def recover_checkpoint_results(
@@ -389,9 +367,15 @@ def persist_alpha_factors(
             if sr is None:
                 sr = factor.get("perf_metric", 0.0)
             try:
-                sr_val = float(sr) if sr is not None else 0.0
+                sr_annual = float(sr) if sr is not None else 0.0
             except (ValueError, TypeError):
-                sr_val = 0.0
+                sr_annual = 0.0
+            # `metrics["sharpe"]` (and the recorded trial Sharpes) are
+            # annualized; PSR/DSR are defined on the *per-period* Sharpe
+            # because z scales by sqrt(T-1). Without this the z-score is
+            # inflated by sqrt(252) and DSR collapses to ~1.0 for any
+            # positive Sharpe.
+            sr_val = sr_annual / float(np.sqrt(TRADING_DAYS_PER_YEAR))
 
             returns = factor.get("returns") or {}
             if isinstance(returns, dict) and len(returns) >= 4:
@@ -413,7 +397,12 @@ def persist_alpha_factors(
                 kurt = 3.0
 
             factor_n = factor.get("n_trials", effective_n_trials)
-            trials = sharpes if sharpes else [sr_val]
+            annualization = float(np.sqrt(TRADING_DAYS_PER_YEAR))
+            trials = (
+                [float(s) / annualization for s in sharpes]
+                if sharpes
+                else [sr_val]
+            )
             factor["dsr"] = deflated_sharpe_ratio(
                 estimated_sharpe=sr_val,
                 var_sharpe_or_trials=trials,

@@ -24,7 +24,16 @@ const LOG_PAGE_SIZE = 200;
 const OUTPUT_PAGE_SIZE = 40;
 
 function logKey(entry: Record<string, unknown>) {
-  return `${String(entry.timestamp ?? '')}-${String(entry.message ?? entry.event ?? '')}-${String(entry.level ?? entry.type ?? '')}`;
+  // Include role/agent/event so two different agents emitting the same text
+  // in the same second are not collapsed into one line.
+  return [
+    String(entry.timestamp ?? ''),
+    String(entry.role ?? ''),
+    String(entry.agent_id ?? ''),
+    String(entry.level ?? entry.type ?? ''),
+    String(entry.event ?? ''),
+    String(entry.message ?? ''),
+  ].join('|');
 }
 
 function mergeLogEntries(
@@ -60,6 +69,7 @@ export function SwarmRunDetailPage() {
     queryKey: ['desk-trace', runId],
     queryFn: () => api.listTrace(20),
     refetchInterval: 15000,
+    enabled: Boolean(runId),
   });
   const logs = useQuery({
     queryKey: ['run-logs', runId, logOffset, logTailBootstrap],

@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
+from loguru import logger
 import numpy as np
 import pandas as pd
 
@@ -192,8 +193,21 @@ class ParticipationMarketImpactModel(MarketImpactModel):
                 window=self.adv_window, min_periods=1
             ).mean()
             clean = adv_rolling.mask(adv_rolling <= 0, np.nan)
-            return clean.ffill().fillna(fallback_adv)
+            filled = clean.ffill().fillna(fallback_adv)
+            fabricated = int(np.count_nonzero(filled.to_numpy() == fallback_adv))
+            if fabricated:
+                logger.warning(
+                    f"[MarketImpact] {fabricated}/{filled.size} ADV cells had "
+                    f"no observed turnover and fell back to "
+                    f"portfolio_value*5 ({fallback_adv:.0f}); impact cost for "
+                    f"those cells is not anchored to real liquidity."
+                )
+            return filled
 
+        logger.warning(
+            f"[MarketImpact] no total_turnover/volume data available; using "
+            f"portfolio_value*5 ({fallback_adv:.0f}) ADV for the whole panel."
+        )
         return pd.DataFrame(
             fallback_adv,
             index=weights_df.index,

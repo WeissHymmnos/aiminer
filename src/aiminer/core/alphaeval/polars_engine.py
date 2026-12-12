@@ -322,7 +322,14 @@ def Scale(x, a=1):
 
 
 def WMA(x, n):
-    return x.ewm_mean(span=_get_int(n, "WMA")).over("instrument")
+    # Linear-weighted rolling mean, matching the pandas reference engine
+    # (weights 1..n with the most recent bar weighted highest). An exponential
+    # mean here silently produced different factor values per engine.
+    nn = max(1, _get_int(n, "WMA"))
+    weights = [float(i) for i in range(1, nn + 1)]
+    return x.rolling_mean(
+        window_size=nn, weights=weights, min_samples=1
+    ).over("instrument")
 
 
 def Ts_Rank(x, n):
@@ -380,11 +387,19 @@ def Clip(x, lower, upper):
     return x.clip(lower, upper)
 
 
-def Count(x=None):
-    # Usually counts instruments in cross-section
+def Count(x=None, n=None):
+    # pandas reference:
+    #   Count()        -> cross-sectional count of instruments
+    #   Count(x, n=20) -> rolling count of non-null values over n bars
     if x is None:
         return pl.lit(1.0).count().over("datetime")
-    return x.count().over("datetime")
+    nn = max(1, _get_int(n, "Count")) if n is not None else 20
+    return (
+        x.is_not_null()
+        .cast(pl.Float64)
+        .rolling_sum(window_size=nn, min_samples=nn)
+        .over("instrument")
+    )
 
 
 def Ts_Percentile(x, n, p=50):

@@ -58,8 +58,11 @@ def check_ruff_lint(repo_root: Path) -> bool:
     """Verify ruff lint and import formatting clean status."""
     print("[3/4] Running ruff check...")
     ruff_bin = shutil.which("ruff")
+    # Match CI exactly: bare `ruff check --no-cache` lints every discovered
+    # file, not just src/tests. Narrowing it here let local gates stay green
+    # while CI failed on scripts/.
     if ruff_bin:
-        cmd = [ruff_bin, "check", "--no-cache", "src", "tests"]
+        cmd = [ruff_bin, "check", "--no-cache"]
     else:
         cmd = [
             sys.executable,
@@ -67,8 +70,6 @@ def check_ruff_lint(repo_root: Path) -> bool:
             "ruff",
             "check",
             "--no-cache",
-            "src",
-            "tests",
         ]
     res = subprocess.run(
         cmd,

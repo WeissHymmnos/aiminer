@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 from typing import List, Optional
@@ -251,9 +252,14 @@ class AlphaEval:
                 denom = len(prev_longs) + len(prev_shorts)
                 turnover = trades / denom if denom > 0 else float("nan")
 
+            # 0.15% per unit of turnover. `bool(float("nan"))` is True, so a
+            # bare truthiness check charged NaN on the first day (no previous
+            # holdings) and poisoned the whole PnL series.
             cost = (
-                turnover * 0.0015 if turnover else 0
-            )  # Suppose the cost of each transaction is 0.15%.
+                turnover * 0.0015
+                if turnover and not math.isnan(turnover)
+                else 0.0
+            )
             pnl = pnl - cost
             records.append((date, pnl, turnover, market_mean))
             prev_longs, prev_shorts = longs, shorts
@@ -290,7 +296,10 @@ class AlphaEval:
         p = eigs / total
         p = p[p > 0]
         self.diversity = -(p * np.log(p)).sum()
-        self.diversity = self.diversity / np.log(len(self.factor_expressions))
+        n_factors = len(self.factor_expressions)
+        # log(1) == 0: a single-factor set has no diversity to normalise by.
+        if n_factors > 1:
+            self.diversity = self.diversity / np.log(n_factors)
 
     def LLM_scores(
         self,

@@ -202,9 +202,13 @@ def test_run_swarm_global_timeout_cancels_pending_agents(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(portfolio_manager, "evaluate_strategies", lambda: [])
 
-    portfolio_manager.run_swarm(parallel=True)
+    with pytest.raises(manager.SwarmRunFailed):
+        portfolio_manager.run_swarm(parallel=True)
 
     assert captured["results"] == []
+    # A timeout that recovered nothing must not surface as a green run.
+    assert portfolio_manager.failure_reason is not None
+    assert "timeout" in portfolio_manager.failure_reason.lower()
 
 
 def test_run_swarm_timeout_recovers_agent_checkpoints(monkeypatch, tmp_path):
@@ -1098,3 +1102,47 @@ def test_run_swarm_tolerates_partial_agent_failures(monkeypatch, tmp_path):
 
     assert portfolio_manager.failure_reason is None
     assert portfolio_manager.agent_errors == ["role_a: boom"]
+
+
+def test_run_swarm_process_agent_exception_records_agent_error(
+    monkeypatch, tmp_path
+):
+    """A raised (non-pool) exception must be attributed and fail the run.
+
+    It used to be logged only; the raising future was neither in
+    `agent_errors` nor counted, so an all-raise fleet still finished as
+    `completed`.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager, "SummaryAgent", _DummySummaryAgent)
+
+    def _raise(_kwargs):
+        raise RuntimeError("provider exploded")
+
+    monkeypatch.setattr(manager, "run_agent_task", _raise)
+    monkeypatch.setattr(
+        manager.concurrent.futures,
+        "ProcessPoolExecutor",
+        _CapturingProcessPoolExecutor,
+    )
+    monkeypatch.setattr(
+        manager.concurrent.futures,
+        "as_completed",
+        lambda futures, timeout=None: list(futures),
+    )
+
+    portfolio_manager = manager.PortfolioManager(
+        roles=["role_a"],
+        data_backend="local",
+        local_data_path=str(tmp_path),
+    )
+    monkeypatch.setattr(
+        portfolio_manager, "evaluate_and_combine", lambda results: None
+    )
+    monkeypatch.setattr(portfolio_manager, "evaluate_strategies", lambda: [])
+
+    with pytest.raises(manager.SwarmRunFailed):
+        portfolio_manager.run_swarm(parallel=True)
+
+    assert portfolio_manager.agent_errors
+    assert "provider exploded" in portfolio_manager.agent_errors[0]

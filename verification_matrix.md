@@ -50,6 +50,10 @@
 | `tui` | 修改 `tui.py`、TUI start/stop/editor/manual/strategy | `python -m py_compile tui.py` | 手工 TUI run；API contract tests | stop 后继续轮询、quit 清理、editor fallback、表单/JSON 单一事实源 |
 | `settings-runtime-path` | 修改 `core/settings.py`、runtime path、reset workspace、env | `pytest -q tests/unit/test_settings.py tests/unit/test_runtime_paths.py tests/unit/test_reset_workspace.py` | `python scripts/reset_workspace.py --dry-run` | 路径统一、dry-run、backup、不得误删 tracked docs |
 | `docker-ci-packaging` | 修改 Dockerfile、compose、workflows、pytest markers、packaging | `docker compose config --services` | `docker compose --profile research --profile tui config --services`；CI dry review | 默认不循环运行、profile 隔离、build context、test gate |
+| `ci-frontend-tests` | 修改 `.github/workflows/ci.yml`、`frontend/tests/*` | `cd frontend && npm test`；`python scripts/verify_ci_matrix.py` | 对比 CI 步骤，确认 lint 范围与 job 步骤一致 | 前端单测必须在 CI 中执行；本地 lint 范围不得窄于 CI |
+| `multiple-testing` | 修改 `core/alphaeval/multiple_testing.py`、`persistence.persist_alpha_factors`、DSR/PSR | `pytest -q tests/unit/test_multiple_testing.py` | `pytest -q tests/unit/test_manager_strategy_eval.py` | Sharpe 必须是 per-period 再进 PSR；trial sharpes 同口径；IC 不得冒充 Sharpe |
+| `evaluator-polars` | 修改 `core/alphaeval/polars_engine.py` 算子实现 | `pytest -q tests/unit/test_cross_engine_consistency.py` | `pytest -m native`；`pytest -q tests/test_polars_ops_extensive.py -m "not external"` | 与 pandas 参考引擎逐日数值一致；WMA/Count 等算子必须同时进矩阵 |
+| `modeltester-legacy` | 修改 `core/alphaeval/modeltester.py` | `pytest -q tests/unit/test_modeltester_defects.py` | 手工/集成调用方核对 | NaN 不得被当作真值；`log(1)` 不得除零 |
 | `rust-polars` | 修改 `polars_plugins/*`、Rust expression plugin | `pytest -q tests/test_polars_refactor.py tests/test_polars_ops_extensive.py -m "not external"` | `cd polars_plugins && cargo test`；native wheel build | pandas/polars 数值一致、窗口函数、NaN、表达式解析 |
 | `tauri` | 修改 `src-tauri/*`、sidecar、desktop packaging | `cd src-tauri && cargo check` | Tauri app 手工启动 | sidecar 启动、进程退出、前后端端口、日志 |
 | `docs` | 修改 `README.md`、`instruction.md`、`docs/*`、计划文件 | `git diff --check -- <changed-docs>` | 链接/命令抽样验证 | 文档与真实命令一致，不记录过期路径 |

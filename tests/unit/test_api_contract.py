@@ -226,12 +226,14 @@ def test_factor_crossover_endpoint_uses_selected_pool_factors(
 
     monkeypatch.setattr(mod, "PortfolioManager", _DummyManager)
 
-    payload = mod.run_factor_crossover(
-        mod.FactorCrossoverRequest(
-            factor_ids=["alpha_a", "alpha_b"],
-            crossover_iterations=2,
-        ),
-        actor=mod.Actor(identity="test"),
+    payload = asyncio.run(
+        mod.run_factor_crossover(
+            mod.FactorCrossoverRequest(
+                factor_ids=["alpha_a", "alpha_b"],
+                crossover_iterations=2,
+            ),
+            actor=mod.Actor(identity="test"),
+        )
     )
 
     assert payload["status"] == "accepted"
@@ -1029,3 +1031,119 @@ def test_swarm_config_exposes_parallel_executor_choice():
         mod.SwarmConfig.model_validate(
             {"roles": ["r"], "swarm_executor": "gpu"}
         )
+
+
+def test_wait_run_process_marks_signal_kill_as_failed(tmp_path, monkeypatch):
+    """A worker killed by a signal is a failure, not an operator stop."""
+    monkeypatch.chdir(tmp_path)
+    mod = _module()
+    mod.SWARM_RUN_DIR.mkdir(parents=True, exist_ok=True)
+    run_id = "run_signal_kill"
+    mod._write_run_manifest(
+        run_id,
+        {
+            "status": "running",
+            "started_at": "2024-01-01T00:00:00",
+            "process_pid": 1234,
+        },
+    )
+
+    mod._wait_run_process(run_id, _ExitedProcess(exitcode=-9), _QueueStub())
+
+    manifest = mod._load_json(mod._manifest_path(run_id))
+    assert manifest["status"] == "failed"
+    assert manifest["failure_reason"] == "worker killed by signal 9"
+
+
+def test_write_run_manifest_without_fcntl(tmp_path, monkeypatch):
+    """Windows has no fcntl; the manifest writer must still work."""
+    monkeypatch.chdir(tmp_path)
+    mod = _module()
+    mod.SWARM_RUN_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(mod, "fcntl", None)
+
+    manifest = mod._write_run_manifest(
+        "run_no_fcntl", {"status": "running", "started_at": "2024-01-01"}
+    )
+
+    assert manifest["status"] == "running"
+    assert mod._load_json(mod._manifest_path("run_no_fcntl"))["status"] == "running"
+
+
+def test_results_endpoint_paginates_in_sql(tmp_path, monkeypatch):
+    """Total comes from COUNT(*), and offset/limit are applied by SQLite."""
+    monkeypatch.chdir(tmp_path)
+    db_path = _prepare_db(tmp_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE alpha_pool (id TEXT PRIMARY KEY, perf_metric REAL,"
+            " timestamp TEXT)"
+        )
+        for idx in range(5):
+            conn.execute(
+                "INSERT INTO alpha_pool (id, perf_metric, timestamp)"
+                " VALUES (?, ?, ?)",
+                (f"f{idx}", 0.1 - idx * 0.01, f"2024-01-0{idx + 1}"),
+            )
+        conn.commit()
+
+    mod = _module()
+    page = mod.get_results(run_id=None, offset=1, limit=2)
+
+    assert page["total"] == 5
+    assert [row["id"] for row in page["items"]] == ["f3", "f2"]
+    assert page["offset"] == 1
+    assert page["limit"] == 2
+    assert page["next_offset"] == 3
+
+
+def test_crossover_endpoint_times_out(monkeypatch):
+    import time
+
+    mod = _module()
+    import aiminer.routers.backtest as backtest_mod
+
+    def _slow(*_args, **_kwargs):
+        time.sleep(0.3)
+        return {"status": "accepted"}
+
+    monkeypatch.setattr(backtest_mod, "_run_factor_crossover_sync", _slow)
+    monkeypatch.setattr(backtest_mod, "CROSSOVER_TIMEOUT_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as excinfo:
+        asyncio.run(
+            mod.run_factor_crossover(
+                mod.FactorCrossoverRequest(
+                    factor_ids=[], crossover_iterations=1
+                ),
+                actor=mod.Actor(identity="test"),
+            )
+        )
+
+    assert excinfo.value.status_code == 504
+
+
+def test_swarm_config_bounds_iterations_and_roles():
+    """Unbounded iterations/roles let one POST queue an enormous swarm."""
+    mod = _module()
+    base = {
+        "mode": "ricequant",
+        "data_backend": "ricequant",
+        "engine": "polars",
+    }
+    with pytest.raises(ValidationError):
+        mod.SwarmConfig.model_validate(
+            {**base, "iterations": 5000, "roles": ["r"]}
+        )
+    with pytest.raises(ValidationError):
+        mod.SwarmConfig.model_validate(
+            {**base, "iterations": 1, "roles": ["r"] * 64}
+        )
+    with pytest.raises(ValidationError):
+        mod.SwarmConfig.model_validate(
+            {**base, "iterations": 1, "roles": []}
+        )
+    ok = mod.SwarmConfig.model_validate(
+        {**base, "iterations": 3, "roles": ["role_a", "role_b"]}
+    )
+    assert ok.iterations == 3

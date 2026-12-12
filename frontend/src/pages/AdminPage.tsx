@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { JsonView } from '../components/JsonView';
 import { SectionCard } from '../components/SectionCard';
@@ -12,12 +12,18 @@ const scopeOptions = [
 ];
 
 export function AdminPage() {
+  const queryClient = useQueryClient();
   const [selectedScopes, setSelectedScopes] = useState<string[]>(['pool']);
   const [resetToken, setResetToken] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const resetMutation = useMutation({
     mutationFn: api.adminReset,
-    onSuccess: () => setErrorMessage(''),
+    onSuccess: () => {
+      setErrorMessage('');
+      // The reset moved pooled factors / wiki / run artefacts on disk; any
+      // cached page would keep showing pre-reset data.
+      void queryClient.invalidateQueries();
+    },
     onError: (error) => setErrorMessage((error as Error).message),
   });
 

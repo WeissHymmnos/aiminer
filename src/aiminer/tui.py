@@ -1,6 +1,7 @@
 # --- Imports & Configuration ---
 import argparse
 import asyncio
+from contextlib import contextmanager
 import json
 import multiprocessing
 import os
@@ -42,12 +43,21 @@ from aiminer.core.strategy import StrategyConfig, strategy_templates
 
 
 # --- Helper Functions ---
+@contextmanager
 def _db_connect(path: str):
-    """WAL-enabled read connection — won't block swarm writes."""
+    """WAL-enabled read connection — won't block swarm writes.
+
+    A context manager (rather than a bare connection) so the handle is always
+    closed: `with conn:` only commits/rolls back, it does not close, and the
+    TUI opened a fresh connection on every table load.
+    """
     conn = sqlite3.connect(path)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.row_factory = sqlite3.Row
+        yield conn
+    finally:
+        conn.close()
 
 
 # --- Main Application Class ---
@@ -659,13 +669,15 @@ class TUIApp(App):
             cursor = conn.cursor()
             try:
                 cursor.execute(
-                    "SELECT id, hypothesis, ic, is_effective FROM alpha_pool ORDER BY timestamp DESC"
+                    "SELECT id, hypothesis, ic, is_effective FROM alpha_pool "
+                    "ORDER BY timestamp DESC LIMIT 500"
                 )
                 rows = cursor.fetchall()
             except sqlite3.OperationalError:
                 try:
                     cursor.execute(
-                        "SELECT id, hypothesis, ic, is_effective FROM alpha_pool"
+                        "SELECT id, hypothesis, ic, is_effective FROM alpha_pool "
+                        "LIMIT 500"
                     )
                     rows = cursor.fetchall()
                 except sqlite3.OperationalError:
@@ -696,6 +708,7 @@ class TUIApp(App):
                            is_primary, candidate_rank, selection_score, metrics_json
                     FROM strategy_backtests
                     ORDER BY ran_at DESC
+                    LIMIT 500
                     """
                 ).fetchall()
             except sqlite3.OperationalError:
@@ -706,6 +719,7 @@ class TUIApp(App):
                                NULL AS is_primary, NULL AS candidate_rank, NULL AS selection_score, metrics_json
                         FROM strategy_backtests
                         ORDER BY ran_at DESC
+                        LIMIT 500
                         """
                     ).fetchall()
                 except sqlite3.OperationalError:
@@ -1304,10 +1318,11 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
             import traceback
 
             err_str = traceback.format_exc()
-            with open("backtest_error.log", "w") as f:
+            err_log = Path(self.db_path).with_name("backtest_error.log")
+            with open(err_log, "w") as f:
                 f.write(err_str)
             self.query_one("#metrics-display", Static).update(
-                f"Error: {e}\nCheck backtest_error.log"
+                f"Error: {e}\nCheck {err_log}"
             )
         finally:
             btn.disabled = False
@@ -1409,10 +1424,13 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
             self.load_strategies()
         except Exception as e:
             err_str = traceback.format_exc()
-            with open("strategy_backtest_error.log", "w") as f:
+            err_log = Path(self.db_path).with_name(
+                "strategy_backtest_error.log"
+            )
+            with open(err_log, "w") as f:
                 f.write(err_str)
             metrics_widget.update(
-                f"Error: {e}\nCheck strategy_backtest_error.log"
+                f"Error: {e}\nCheck {err_log}"
             )
         finally:
             btn.disabled = False

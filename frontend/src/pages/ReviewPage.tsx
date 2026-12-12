@@ -14,6 +14,9 @@ export function ReviewPage() {
   const [items, setItems] = useState<Promo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // Approve/reject are one-shot: without an in-flight guard a double click
+  // posts the same decision twice.
+  const [busyId, setBusyId] = useState<string | null>(null);
   const load = (clearError = false) => {
     if (clearError) {
       setError(null);
@@ -35,6 +38,10 @@ export function ReviewPage() {
   }, []);
 
   const approve = (id: string) => {
+    if (busyId) {
+      return;
+    }
+    setBusyId(id);
     deskFetch(`/api/v1/review/${id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -52,10 +59,15 @@ export function ReviewPage() {
         setMessage('approved');
         load();
       })
-      .catch((err) => setError(String(err)));
+      .catch((err) => setError(String(err)))
+      .finally(() => setBusyId(null));
   };
 
   const reject = (id: string) => {
+    if (busyId) {
+      return;
+    }
+    setBusyId(id);
     deskFetch(`/api/v1/review/${id}/reject`, { method: 'POST' })
       .then(async (r) => {
         const body = await r.json().catch(() => ({}));
@@ -69,7 +81,8 @@ export function ReviewPage() {
         setMessage('rejected');
         load();
       })
-      .catch((err) => setError(String(err)));
+      .catch((err) => setError(String(err)))
+      .finally(() => setBusyId(null));
   };
 
   return (
@@ -102,6 +115,7 @@ export function ReviewPage() {
               <button
                 className="button"
                 type="button"
+                disabled={busyId !== null}
                 onClick={() => approve(item.id)}
               >
                 Approve
@@ -109,6 +123,7 @@ export function ReviewPage() {
               <button
                 className="button"
                 type="button"
+                disabled={busyId !== null}
                 onClick={() => reject(item.id)}
               >
                 Reject

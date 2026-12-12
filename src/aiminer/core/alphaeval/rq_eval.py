@@ -1218,6 +1218,11 @@ class RiceQuantEval:
             daily_normalize=self.daily_normalize,
             engine=self.engine,
             noise_level=0.05,  # 5% noise injection
+            # Keep the noisy run's charts out of the real run's directory:
+            # plot files are named from the factor expression only, so a
+            # shared output_dir would overwrite the genuine equity/turnover/
+            # layer PNGs that the report and wiki embed afterwards.
+            output_dir=str(Path(self.output_dir) / ".robustness"),
             valid_split_date=self.valid_split_date,
             oos_split_date=self.oos_split_date,
         )

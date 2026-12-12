@@ -399,3 +399,45 @@ def test_strategy_stage_failure_is_nonfatal_and_keeps_best_factor_snapshot():
         update["best_factor_snapshot"]["strategy_failure_reason"]
         == "panel_construction_failed"
     )
+
+
+def test_robustness_clone_does_not_overwrite_real_charts(monkeypatch, tmp_path):
+    """The noisy robustness rerun must not clobber genuine plot artefacts.
+
+    Both runs name plots from the expression only, so a shared output_dir
+    silently replaced the real equity/turnover/layer PNGs with noisy ones.
+    """
+    import aiminer.core.alphaeval.rq_eval as rq_eval
+
+    captured: dict[str, object] = {}
+
+    class _FakeNoisyEval:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.ic = 0.01
+            self.is_ic = 0.01
+
+        def run(self):
+            return None
+
+    real_cls = rq_eval.RiceQuantEval
+    monkeypatch.setattr(rq_eval, "RiceQuantEval", _FakeNoisyEval)
+    evaluator = real_cls.__new__(real_cls)
+    evaluator.factor_expressions = ["Rank($close)"]
+    evaluator.weights = [1.0]
+    evaluator.output_dir = tmp_path
+    evaluator.ic = 0.02
+    evaluator.is_ic = 0.02
+    evaluator.engine = "pandas"
+    evaluator.market = "000300.XSHG"
+    evaluator.daily_normalize = True
+    evaluator.test_start_date = "2020-01-01"
+    evaluator.test_end_date = "2021-01-01"
+    evaluator.valid_split_date = "2020-07-01"
+    evaluator.oos_split_date = "2020-10-01"
+
+    evaluator.run_robustness_test()
+
+    assert "output_dir" in captured
+    assert str(tmp_path) in str(captured["output_dir"])
+    assert str(captured["output_dir"]) != str(tmp_path)

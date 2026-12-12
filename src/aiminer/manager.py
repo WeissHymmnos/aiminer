@@ -245,6 +245,15 @@ class PortfolioManager:
 
     # --- Factor Pool Management ---
 
+    def _planned_agent_count(self) -> int:
+        """Number of sub-agent tasks `dispatch_tasks` is about to create."""
+        profiles = (
+            self.settings.market_profiles
+            if self.settings.market_mode == "batch"
+            else [self.settings.market_profile]
+        )
+        return max(0, len(profiles) * len(self.roles))
+
     def dispatch_tasks(self, log_queue=None):
         """Prepare kwargs for sub-agents to allow pickling in ProcessPoolExecutor."""
         self.researchers = []
@@ -323,6 +332,31 @@ class PortfolioManager:
             )
         if self.failure_reason:
             logger.error(self.failure_reason)
+
+    def _flag_incomplete_parallel_run(
+        self, reason: str, recovered_results: list[Any]
+    ) -> None:
+        """Record a failure when a parallel dispatch produced nothing.
+
+        A global timeout / broken pool that finished zero agents must not be
+        reported as `completed`: the API, UI and operator would see a green
+        run with an empty factor pool. Partial recovery is fine and stays a
+        successful (checkpoint-healed) run.
+        """
+        if self.cancellation_token.is_cancelled():
+            return
+        try:
+            if self._operator_stop_requested():
+                return
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.debug(f"_operator_stop_requested: {exc}")
+        if recovered_results:
+            return
+        self.failure_reason = self.failure_reason or (
+            f"parallel agent swarm hit {reason} and recovered no results "
+            f"(timeout {self.swarm_global_timeout}s)"
+        )
+        logger.error(self.failure_reason)
 
     def evaluate_and_combine(self, results_list):
         """Drop weak / correlated factors before they enter the pool."""
@@ -703,12 +737,17 @@ class PortfolioManager:
                 worker_log_thread.start()
                 dispatch_log_queue = worker_log_queue
 
+            # Predict the fan-out for `total_agents` without dispatching yet:
+            # the run must be registered before dispatch so a dispatch
+            # exception is still attributable to a run row.
+            planned_agents = self._planned_agent_count()
+
             if self.idempotency_key:
                 registered, active_id = self.execution_tracker.register_run(
                     run_id=self.run_id,
                     idempotency_key=self.idempotency_key,
                     config=self.kwargs,
-                    total_agents=len(self.researchers),
+                    total_agents=planned_agents,
                 )
                 if not registered:
                     logger.warning(
@@ -720,7 +759,7 @@ class PortfolioManager:
                 self.execution_tracker.register_run(
                     run_id=self.run_id,
                     config=self.kwargs,
-                    total_agents=len(self.researchers),
+                    total_agents=planned_agents,
                 )
 
             heartbeat = HeartbeatMonitor(
@@ -778,8 +817,16 @@ class PortfolioManager:
                                     result = future.result()
                                     all_results.append(result)
                                 except Exception as exc:
+                                    role_label = str(
+                                        futures.get(future, {}).get(
+                                            "role_prompt", "unknown"
+                                        )
+                                    )
                                     logger.error(
                                         f"Agent generated an exception: {exc}"
+                                    )
+                                    self.agent_errors.append(
+                                        f"{role_label[:80]}: {exc}"
                                     )
                         except concurrent.futures.TimeoutError:
                             timed_out = True
@@ -793,6 +840,9 @@ class PortfolioManager:
                             all_results = self._recover_checkpoint_results(
                                 all_results,
                                 reason="parallel timeout",
+                            )
+                            self._flag_incomplete_parallel_run(
+                                "a global timeout", all_results
                             )
                         finally:
                             try:
@@ -842,13 +892,14 @@ class PortfolioManager:
                                         result = future.result()
                                         all_results.append(result)
                                     except Exception as exc:
+                                        role_label = str(
+                                            futures.get(future, {}).get(
+                                                "role_prompt", "unknown"
+                                            )
+                                        )
                                         if _is_broken_process_pool_error(exc):
                                             pool_broken = True
-                                            role = str(
-                                                futures.get(future, {}).get(
-                                                    "role_prompt", "unknown"
-                                                )
-                                            )
+                                            role = role_label
                                             pending_count = (
                                                 _cancel_pending_futures(
                                                     futures,
@@ -865,9 +916,16 @@ class PortfolioManager:
                                                 all_results,
                                                 reason="parallel worker failure",
                                             )
+                                            self._flag_incomplete_parallel_run(
+                                                "a broken process pool",
+                                                all_results,
+                                            )
                                             break
                                         logger.error(
                                             f"Agent generated an exception: {exc}"
+                                        )
+                                        self.agent_errors.append(
+                                            f"{role_label[:80]}: {exc}"
                                         )
                             except concurrent.futures.TimeoutError:
                                 timed_out = True
@@ -882,6 +940,9 @@ class PortfolioManager:
                                 all_results = self._recover_checkpoint_results(
                                     all_results,
                                     reason="parallel timeout",
+                                )
+                                self._flag_incomplete_parallel_run(
+                                    "a global timeout", all_results
                                 )
                             except Exception as exc:
                                 if not _is_broken_process_pool_error(exc):
@@ -898,6 +959,9 @@ class PortfolioManager:
                                 all_results = self._recover_checkpoint_results(
                                     all_results,
                                     reason="parallel worker failure",
+                                )
+                                self._flag_incomplete_parallel_run(
+                                    "a broken process pool", all_results
                                 )
                             finally:
                                 shutdown = getattr(executor, "shutdown", None)

@@ -32,8 +32,9 @@ const defaultRequest = {
   market_profile: 'futures',
   market_mode: 'single',
   market_profiles: ['futures'],
-  local_data_path:
-    '/mnt/sn8100/@home/wh/Documents/finance/aiminer/data/cache/cn_futures_dominant_1d.parquet',
+  // Leave empty: the server resolves its own configured data path. A
+  // hardcoded absolute path only worked on the author's machine.
+  local_data_path: '',
   local_data_layout: 'auto',
 };
 

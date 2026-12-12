@@ -196,10 +196,27 @@ def _iter_data_files(path: Path) -> Iterable[Path]:
             yield child
 
 
+def _read_table_columns(path: Path) -> set[str]:
+    """Read only the column names, never the payload.
+
+    Layout inference ran `_read_table` (a full parse) on every candidate file
+    and then the loader parsed them again, doubling peak memory for a large
+    `instrument_files` directory.
+    """
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        header = pd.read_csv(path, nrows=0)
+        return {str(col).strip().lower() for col in header.columns}
+    if suffix in {".parquet", ".pq"}:
+        import polars as pl
+
+        schema = pl.scan_parquet(path).collect_schema()
+        return {str(col).strip().lower() for col in schema.names()}
+    raise ValueError(f"Unsupported local data file format: {path}")
+
+
 def _has_instrument_column(path: Path) -> bool:
-    table = _read_table(path)
-    columns = {str(col).strip().lower() for col in table.columns}
-    return bool(columns & _INSTRUMENT_COLUMN_NAMES)
+    return bool(_read_table_columns(path) & _INSTRUMENT_COLUMN_NAMES)
 
 
 def infer_layout(path: Path) -> str:

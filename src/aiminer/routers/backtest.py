@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 import traceback
@@ -32,29 +33,29 @@ def get_results(
         _ensure_db_schema(conn)
         existing = _table_columns(conn, "alpha_pool")
         if not existing:
-            rows = []
-        else:
-            select_cols = _select_projection(
-                existing, _ALPHA_POOL_RESULT_COLUMNS
-            )
-            order_clause = (
-                "timestamp DESC" if "timestamp" in existing else "rowid DESC"
-            )
-            if run_id:
-                if "run_id" not in existing:
-                    rows = []
-                else:
-                    rows = conn.execute(
-                        f"SELECT {select_cols} FROM alpha_pool "
-                        f"WHERE run_id=? ORDER BY {order_clause}",
-                        (run_id,),
-                    ).fetchall()
-            else:
-                rows = conn.execute(
-                    f"SELECT {select_cols} FROM alpha_pool "
-                    f"ORDER BY {order_clause}"
-                ).fetchall()
-    return _paginate_rows(list(rows), offset, limit)
+            return _empty_page(offset, limit)
+        select_cols = _select_projection(
+            existing, _ALPHA_POOL_RESULT_COLUMNS
+        )
+        order_clause = (
+            "timestamp DESC" if "timestamp" in existing else "rowid DESC"
+        )
+        where = ""
+        params: tuple = ()
+        if run_id:
+            if "run_id" not in existing:
+                return _empty_page(offset, limit)
+            where = " WHERE run_id=?"
+            params = (run_id,)
+        return _paginate_query(
+            conn,
+            select_sql=f"SELECT {select_cols} FROM alpha_pool{where}",
+            count_sql=f"SELECT COUNT(*) FROM alpha_pool{where}",
+            params=params,
+            order_clause=order_clause,
+            offset=offset,
+            limit=limit,
+        )
 
 
 @backtest_router.get("/api/factors/{factor_id}")
@@ -86,9 +87,26 @@ def get_factor_detail(factor_id: str) -> Dict[str, Any]:
 
 
 @backtest_router.post("/api/factors/crossover")
-def run_factor_crossover(
+async def run_factor_crossover(
     req: FactorCrossoverRequest,
     actor: Actor = Depends(_require_actor),
+) -> Dict[str, Any]:
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_run_factor_crossover_sync, req, actor),
+            timeout=CROSSOVER_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status.HTTP_504_GATEWAY_TIMEOUT,
+            f"factor crossover timed out after "
+            f"{CROSSOVER_TIMEOUT_SECONDS}s",
+        )
+
+
+def _run_factor_crossover_sync(
+    req: FactorCrossoverRequest,
+    actor: Actor,
 ) -> Dict[str, Any]:
     _audit(
         actor,
@@ -172,6 +190,10 @@ async def backtest_run(
     actor: Actor = Depends(_require_actor),
 ) -> Dict[str, Any]:
     _audit(actor, "backtest.run", "manual", {"label": req.label})
+    # Fall back to the server's configured data path when the client omits
+    # one, so a browser on another machine does not need a hardcoded path.
+    local_data_path = req.local_data_path or SETTINGS.local_data_path
+    local_data_layout = req.local_data_layout or SETTINGS.local_data_layout
     job_id = manual_runner.job_id_for(
         req.expression,
         req.start_date,
@@ -181,7 +203,7 @@ async def backtest_run(
         req.daily_normalize,
         data_backend=req.data_backend,
         market_profile=req.market_profile,
-        local_data_path=req.local_data_path,
+        local_data_path=local_data_path,
     )
     cached = manual_runner.load_job(job_id)
     if cached:
@@ -204,8 +226,8 @@ async def backtest_run(
                 req.market_profile,
                 req.market_mode,
                 req.market_profiles,
-                req.local_data_path,
-                req.local_data_layout,
+                local_data_path,
+                local_data_layout,
             ),
             timeout=MANUAL_BACKTEST_TIMEOUT_SECONDS,
         )

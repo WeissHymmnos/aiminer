@@ -202,3 +202,21 @@ def test_portfolio_manager_failure_records_error(tmp_path, monkeypatch):
     assert run_info is not None
     assert run_info["status"] == "failed"
     assert "Fatal explosion" in run_info["error_message"]
+
+
+def test_register_run_records_planned_agent_count(tmp_path, monkeypatch):
+    """`total_agents` must be the real fan-out, not 0 recorded pre-dispatch."""
+    db_file = tmp_path / "mgr_total_agents.db"
+    tracker = SwarmRunExecutionTracker(db_file)
+    mgr = PortfolioManager(
+        roles=["role_a", "role_b", "role_c"],
+        db_path=str(db_file),
+        execution_tracker=tracker,
+    )
+    monkeypatch.setattr(mgr, "dispatch_tasks", lambda log_queue=None: None)
+
+    mgr.run_swarm(parallel=False)
+
+    run_info = tracker.get_run(mgr.run_id)
+    assert run_info is not None
+    assert run_info["total_agents"] == 3

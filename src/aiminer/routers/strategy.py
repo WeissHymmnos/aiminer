@@ -21,6 +21,8 @@ async def strategy_run(
     actor: Actor = Depends(_require_actor),
 ) -> Dict[str, Any]:
     _audit(actor, "strategy.run", "manual")
+    local_data_path = req.local_data_path or SETTINGS.local_data_path
+    local_data_layout = req.local_data_layout or SETTINGS.local_data_layout
     try:
         result = await asyncio.wait_for(
             asyncio.to_thread(
@@ -31,8 +33,8 @@ async def strategy_run(
                 req.market_profile,
                 req.market_mode,
                 req.market_profiles,
-                req.local_data_path,
-                req.local_data_layout,
+                local_data_path,
+                local_data_layout,
             ),
             timeout=STRATEGY_BACKTEST_TIMEOUT_SECONDS,
         )
@@ -76,27 +78,29 @@ def get_strategies(
         _ensure_db_schema(conn)
         existing = _table_columns(conn, "strategy_backtests")
         if not existing:
-            rows = []
-        else:
-            select_cols = _select_projection(existing, _STRATEGY_LIST_COLUMNS)
-            order_clause = (
-                "ran_at DESC" if "ran_at" in existing else "rowid DESC"
-            )
-            if run_id:
-                if "run_id" not in existing:
-                    rows = []
-                else:
-                    rows = conn.execute(
-                        f"SELECT {select_cols} FROM strategy_backtests "
-                        f"WHERE run_id=? ORDER BY {order_clause}",
-                        (run_id,),
-                    ).fetchall()
-            else:
-                rows = conn.execute(
-                    f"SELECT {select_cols} FROM strategy_backtests "
-                    f"ORDER BY {order_clause}"
-                ).fetchall()
-    paged = _paginate_rows(list(rows), offset, limit)
+            return _empty_page(offset, limit)
+        select_cols = _select_projection(existing, _STRATEGY_LIST_COLUMNS)
+        order_clause = (
+            "ran_at DESC" if "ran_at" in existing else "rowid DESC"
+        )
+        where = ""
+        params: tuple = ()
+        if run_id:
+            if "run_id" not in existing:
+                return _empty_page(offset, limit)
+            where = " WHERE run_id=?"
+            params = (run_id,)
+        paged = _paginate_query(
+            conn,
+            select_sql=(
+                f"SELECT {select_cols} FROM strategy_backtests{where}"
+            ),
+            count_sql=f"SELECT COUNT(*) FROM strategy_backtests{where}",
+            params=params,
+            order_clause=order_clause,
+            offset=offset,
+            limit=limit,
+        )
     items: List[Dict[str, Any]] = []
     for row in paged["items"]:
         item = dict(row)

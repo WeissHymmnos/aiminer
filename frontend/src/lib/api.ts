@@ -216,12 +216,15 @@ export function getRunStatusView(
   }
 
   return {
+    // Unknown/legacy status: treat it as terminal so the row still exposes
+    // Delete instead of becoming an unrecoverable dead-end (no Stop, no
+    // Delete, raw label).
     canStop: false,
     isStopping: false,
-    isTerminal: false,
+    isTerminal: true,
     operatorStopped,
-    label: rawStatus,
-    showDelete: false,
+    label: rawStatus || 'unknown',
+    showDelete: true,
   };
 }
 

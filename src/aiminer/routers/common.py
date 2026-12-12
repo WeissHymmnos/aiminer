@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from datetime import datetime
-import fcntl
 import json
 import multiprocessing
 import os
@@ -16,6 +15,11 @@ import threading
 import time
 import traceback
 from typing import Any, Dict, List, Optional
+
+try:  # POSIX-only module; Windows must still be able to import the API.
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 
 from dotenv import load_dotenv
 from fastapi import (
@@ -788,13 +792,25 @@ def _emit_event(message: Dict[str, Any]) -> None:
         )
 
 
+def _flock(handle, operation: str) -> None:
+    """Best-effort POSIX advisory lock.
+
+    `fcntl` does not exist on Windows; the API still has to import and serve
+    there (a Windows bundle ships in `src-tauri`), so degrade to the in-process
+    threading lock instead of failing at import time.
+    """
+    if fcntl is None:  # pragma: no cover - Windows only
+        return
+    fcntl.flock(handle.fileno(), getattr(fcntl, operation))
+
+
 def _write_run_manifest(run_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
     path = _manifest_path(run_id)
     with _run_manifest_lock(run_id):
         lock_path = _manifest_lock_path(run_id)
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("a", encoding="utf-8") as lock_fh:
-            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            _flock(lock_fh, "LOCK_EX")
             try:
                 current = _load_json(path)
                 current.update(patch)
@@ -804,7 +820,7 @@ def _write_run_manifest(run_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
                 _atomic_write_text(path, _json_dumps(current))
                 return current
             finally:
-                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                _flock(lock_fh, "LOCK_UN")
 
 
 def _load_run_manifest(run_id: str) -> Dict[str, Any]:
@@ -1055,27 +1071,39 @@ def _listen_run_queue(run_id: str, queue: Any) -> None:
             break
         if record is None:
             break
-        record.setdefault("run_id", run_id)
-        if record.get("type") == "status":
-            effective = _apply_status_record(run_id, record)
-            if effective is None:
-                continue
-            if effective != record.get("status"):
-                record = {**record, "status": effective, "event": effective}
-        elif record.get("type") == "summary":
-            _write_run_manifest(
-                run_id,
-                {
-                    "result_counts": {
-                        "factor_count": int(record.get("factor_count") or 0),
-                        "strategy_count": int(
-                            record.get("strategy_count") or 0
-                        ),
+        try:
+            record.setdefault("run_id", run_id)
+            if record.get("type") == "status":
+                effective = _apply_status_record(run_id, record)
+                if effective is None:
+                    continue
+                if effective != record.get("status"):
+                    record = {
+                        **record,
+                        "status": effective,
+                        "event": effective,
                     }
-                },
-            )
-        _append_jsonl(log_path, record)
-        _emit_event(record)
+            elif record.get("type") == "summary":
+                _write_run_manifest(
+                    run_id,
+                    {
+                        "result_counts": {
+                            "factor_count": int(
+                                record.get("factor_count") or 0
+                            ),
+                            "strategy_count": int(
+                                record.get("strategy_count") or 0
+                            ),
+                        }
+                    },
+                )
+            _append_jsonl(log_path, record)
+            _emit_event(record)
+        except Exception as exc:
+            # One transient OSError/TypeError used to kill the listener thread,
+            # which then lost the final completed/failed status event and made
+            # the child block on the full log queue.
+            logger.warning(f"[RunLog] {run_id}: dropping log record: {exc}")
 
 
 def _swarm_process_target(
@@ -1221,8 +1249,14 @@ def _wait_run_process(
             next_status = "completed"
             failure_reason = None
         elif exit_code is not None and exit_code < 0:
-            next_status = "stopped"
-            failure_reason = manifest.get("failure_reason")
+            # A negative exit code means the worker died from a signal
+            # (OOM killer, native crash, external `kill -9`). That is a
+            # failure, not an operator stop.
+            next_status = "failed"
+            failure_reason = (
+                manifest.get("failure_reason")
+                or f"worker killed by signal {-exit_code}"
+            )
         else:
             next_status = "failed"
             failure_reason = (
@@ -1325,15 +1359,34 @@ def _watch_swarm_run(run_id: str, process: multiprocessing.Process) -> None:
         )
 
 
-def _paginate_rows(
-    rows: list[sqlite3.Row], offset: int, limit: int
+def _paginate_query(
+    conn: sqlite3.Connection,
+    *,
+    select_sql: str,
+    count_sql: str,
+    params: tuple = (),
+    order_clause: str = "rowid DESC",
+    offset: int = 0,
+    limit: int = LIST_PAGE_LIMIT_DEFAULT,
 ) -> Dict[str, Any]:
+    """Paginate in SQLite instead of materialising the whole table.
+
+    `alpha_pool` can hold hundreds of thousands of rows, each with a large
+    `returns_json` blob. Fetching every row and slicing in Python made
+    `GET /api/results?limit=50` read (and JSON-decode) the entire table.
+    """
     start = max(0, offset)
     page_limit = _list_limit(limit, LIST_PAGE_LIMIT_MAX)
-    end = min(len(rows), start + page_limit)
+    count_row = conn.execute(count_sql, params).fetchone()
+    total = int(count_row[0]) if count_row else 0
+    rows = conn.execute(
+        f"{select_sql} ORDER BY {order_clause} LIMIT ? OFFSET ?",
+        (*params, page_limit, start),
+    ).fetchall()
+    end = start + len(rows)
     return {
-        "items": [dict(row) for row in rows[start:end]],
-        "total": len(rows),
+        "items": [dict(row) for row in rows],
+        "total": total,
         "offset": start,
         "limit": page_limit,
         "next_offset": end,
@@ -1911,7 +1964,7 @@ class RuntimeRequestModel(BaseModel):
 
 
 class SwarmConfig(RuntimeRequestModel):
-    iterations: int = Field(default=2, ge=1)
+    iterations: int = Field(default=2, ge=1, le=200)
     mode: str = Field(
         default="ricequant",
         validation_alias=AliasChoices("mode", "evaluation_mode"),
@@ -1921,7 +1974,7 @@ class SwarmConfig(RuntimeRequestModel):
         default="polars",
         validation_alias=AliasChoices("engine", "evaluation_engine"),
     )
-    roles: List[str]
+    roles: List[str] = Field(min_length=1, max_length=32)
     swarm_executor: Optional[str] = Field(
         default=None,
         description=(
@@ -1940,7 +1993,9 @@ class SwarmConfig(RuntimeRequestModel):
     embedding_provider: Optional[str] = None
     market_mode: str = "single"
     market_profile: str = "cn_stock"
-    market_profiles: List[str] = Field(default_factory=lambda: ["cn_stock"])
+    market_profiles: List[str] = Field(
+        default_factory=lambda: ["cn_stock"], max_length=32
+    )
     local_data_path: Optional[str] = None
     local_data_layout: str = "auto"
     parallel: bool = True

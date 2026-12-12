@@ -74,10 +74,18 @@ export function Layout() {
               autoComplete="off"
               placeholder="Bearer token or API key"
               value={token}
-              onChange={(event) => {
-                const nextToken = event.target.value;
-                setToken(nextToken);
-                setStoredToken(nextToken);
+              onChange={(event) => setToken(event.target.value)}
+              // Commit on blur instead of per keystroke: setStoredToken()
+              // fires TOKEN_CHANGED_EVENT, which resets every active query
+              // and tears down the log WebSocket. Typing a token one char at
+              // a time used to trigger ~40 refetch rounds and reconnect
+              // storms.
+              onBlur={(event) => setStoredToken(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  setStoredToken(event.currentTarget.value);
+                  event.currentTarget.blur();
+                }
               }}
             />
           </label>

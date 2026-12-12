@@ -68,6 +68,9 @@ TEST_EXPRESSIONS = [
     "Corr($close, $volume, 10)",
     "Cov($close, $volume, 10)",
     "Ts_Rank($close, 5)",
+    # Weighted / counting operators must agree numerically across engines.
+    "WMA($close, 5)",
+    "Count($volume, 5)",
     # Cross-sectional operators
     "Rank($close)",
     "CSRank($close)",
