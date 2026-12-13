@@ -111,6 +111,7 @@
 | P2 | `GroupNeutral`/`Percentile`/`Rank`/`CSZScore` 可选参数在两引擎间不一致 | 通过校验的表达式只在其中一个引擎 `TypeError` | ✅ 已修 + 签名 parity 测试 + 跨引擎数值用例 |
 | P2 | 策略参数清洗静默丢弃嵌套/非数值项 | 策略悄悄回退默认值 | ✅ 已修（记录被丢弃的键） |
 | P2 | `alpha_pool` DDL 与列迁移在 `pool_io`/`persistence` 各写一份，且只补 2 列 | 旧库缺列 → 整批因子写入回滚 | ✅ 已修（单一列定义 + 差集迁移） |
+| P2 | TUI 文本 `open()` 未指定 encoding；`_count_rows` 直接插值标识符 | 非 UTF-8 locale 下错误处理崩溃；潜在 SQL 标识符注入 | ✅ 已修（显式 UTF-8；标识符校验 + 测试） |
 
 **本轮未改（明确记录）**：RAG “count()>0 即视为完整”的初始化标记（需真实 Chroma 往返验证）；期货 roll 双边成本模型；`futures_super` 的筛选窗内计分；`agent_checkpoint` 的 simulated 恢复门控；`model_tag` 未含 `api_base`；wiki lint 报告非原子写；`TemplateRenderer` 路径拼接待接入时收紧。
 
