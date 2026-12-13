@@ -306,3 +306,35 @@ def test_drawdown_includes_loss_from_initial_equity():
     result = metrics_from_net_returns(pd.Series([-0.1, 0.0]))
 
     assert result["max_drawdown"] == pytest.approx(-0.1)
+
+
+def test_score_window_excludes_the_selection_window():
+    """Reported Sharpe must not include the delayed-IC screening window."""
+    import pandas as pd
+
+    from aiminer.core.futures_super import _score_window
+
+    dates = pd.date_range("2020-01-01", periods=900, freq="B")
+    daily_net = pd.Series(0.001, index=dates)
+
+    scored, start = _score_window(daily_net, screen_days=756, warmup=40)
+
+    # `_screen_dates` caps at max(60, len//3) = 300 for 900 dates.
+    assert start == dates[300]
+    assert scored.index.min() == dates[300]
+    assert len(scored) == 600
+
+
+def test_score_window_falls_back_when_too_short():
+    import pandas as pd
+
+    from aiminer.core.futures_super import _score_window
+
+    dates = pd.date_range("2020-01-01", periods=70, freq="B")
+    daily_net = pd.Series(0.001, index=dates)
+
+    scored, start = _score_window(daily_net, screen_days=756, warmup=40)
+
+    # 70 dates -> screen 60, leaving 10 (<60) after it: keep the warmup trim.
+    assert start == dates[40]
+    assert len(scored) == 30

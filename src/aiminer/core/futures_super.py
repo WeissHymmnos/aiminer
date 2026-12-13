@@ -223,6 +223,29 @@ def _screen_dates(index: pd.Index, screen_days: int) -> pd.Index:
     return dates[:take]
 
 
+def _score_window(
+    daily_net: pd.Series, screen_days: int, *, warmup: int = 40
+) -> tuple[pd.Series, Any]:
+    """Return the out-of-sample slice used for reported metrics.
+
+    Combo membership is chosen on the first `screen_days` dates, so scoring
+    from bar 40 counted the selection window as if it were out of sample.
+    Score strictly after the screen window (falling back to the warmup trim
+    when that leaves too little data).
+    """
+    trimmed = daily_net.iloc[int(min(len(daily_net), max(warmup, 0))):]
+    if daily_net.empty:
+        return daily_net, None
+    screen_index = _screen_dates(daily_net.index, screen_days)
+    if len(screen_index) == 0:
+        return trimmed, (trimmed.index.min() if len(trimmed) else None)
+    screen_end = pd.Timestamp(screen_index.max())
+    after = daily_net[daily_net.index > screen_end]
+    if len(after) >= 60:
+        return after, after.index.min()
+    return trimmed, (trimmed.index.min() if len(trimmed) else None)
+
+
 def select_by_delayed_ic(
     candidates: Iterable[PoolFactor],
     panel: pd.DataFrame,
@@ -737,9 +760,12 @@ def run_super_strategy(
     daily_net = to_daily_net(levered_net)
     daily_gross = to_daily_net(levered_gross)
     daily_costs = to_daily_net(levered_costs)
-    warmup = int(min(len(daily_net), 40))
-    scored = daily_net.iloc[warmup:]
+    scored, score_start = _score_window(daily_net, screen_days, warmup=40)
     metrics = metrics_from_net_returns(scored)
+    source_meta["score_start"] = (
+        str(pd.Timestamp(score_start).date()) if score_start is not None else ""
+    )
+    source_meta["includes_screen_window"] = "false"
 
     start = scored.index.min() if len(scored) else None
     end = scored.index.max() if len(scored) else None
