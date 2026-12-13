@@ -29,6 +29,20 @@ class TemplateRenderer:
             return ""
 
         file_path = os.path.join(self.templates_dir, template_name)
+        # `basename` blocks "../" but a symlink inside the directory can still
+        # point outside it; compare real paths before reading.
+        try:
+            root = os.path.realpath(self.templates_dir)
+            resolved = os.path.realpath(file_path)
+            inside = os.path.commonpath([root, resolved]) == root
+        except ValueError:  # different drives on Windows
+            inside = False
+        if not inside:
+            logger.warning(
+                f"Rejected template outside {self.templates_dir}: "
+                f"{template_name!r}"
+            )
+            return ""
         if not os.path.exists(file_path):
             logger.warning(
                 f"Template {template_name} not found in {self.templates_dir}"

@@ -113,6 +113,8 @@
 | P2 | `alpha_pool` DDL 与列迁移在 `pool_io`/`persistence` 各写一份，且只补 2 列 | 旧库缺列 → 整批因子写入回滚 | ✅ 已修（单一列定义 + 差集迁移） |
 | P2 | TUI 文本 `open()` 未指定 encoding；`_count_rows` 直接插值标识符 | 非 UTF-8 locale 下错误处理崩溃；潜在 SQL 标识符注入 | ✅ 已修（显式 UTF-8；标识符校验 + 测试） |
 | P2 | `[Accepted]` 日志只打印 train IC，而准入实际用 `val_ic` | 运维误判“负 IC 被放行”，难以追溯准入依据 | ✅ 已修（同时打印 val_ic 与 IC + 测试） |
+| P3 | `TemplateRenderer` 只挡 `../`，symlink 可逃逸 | 若接入 HTTP 可读任意 `.md` | ✅ 已修（realpath 包含性校验 + 测试） |
+| — | `data_contract` `extra="ignore"` | 审计怀疑静默丢字段 | ✅ 复核为无影响（验证器逐列校验，不按行实例化模型） |
 
 **本轮未改（明确记录）**：RAG “count()>0 即视为完整”的初始化标记（需真实 Chroma 往返验证）；期货 roll 双边成本模型；`futures_super` 的筛选窗内计分；`agent_checkpoint` 的 simulated 恢复门控；`model_tag` 未含 `api_base`；wiki lint 报告非原子写；`TemplateRenderer` 路径拼接待接入时收紧。
 
