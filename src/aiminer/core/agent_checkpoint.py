@@ -82,6 +82,14 @@ def persist_agent_checkpoint(
         return
     if not result.get("code") or not result.get("metrics"):
         return
+    if result.get("is_simulated"):
+        # Recovery must never resurrect fabricated metrics: a later timeout
+        # would otherwise treat simulated output as a real recovered result.
+        logger.debug(
+            "[Checkpoint] skipping simulated result for "
+            f"{result.get('run_id')}/{result.get('agent_id')}"
+        )
+        return
 
     ensure_agent_checkpoint_table(db_path)
     payload = _json_safe(result)
@@ -128,6 +136,6 @@ def load_agent_checkpoints(db_path: str | Path, run_id: str) -> list[dict]:
             payload = json.loads(raw_payload)
         except Exception:
             continue
-        if isinstance(payload, dict):
+        if isinstance(payload, dict) and not payload.get("is_simulated"):
             results.append(payload)
     return results

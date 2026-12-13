@@ -920,29 +920,29 @@ class LLMWiki:
         os.makedirs(lint_dir, exist_ok=True)
         report_name = f"lint_{utc_now().strftime('%Y-%m-%d')}.md"
         report_path = os.path.join(lint_dir, report_name)
-        with open(report_path, "w", encoding="utf-8") as f:
-            f.write(f"# Wiki Lint Report — {report['scanned_at']}\n\n")
-            f.write(f"*Scanned {report['page_count']} pages*\n\n")
-            f.write(f"- 🔴 Errors: {len(errors)}\n")
-            f.write(f"- 🟡 Warnings: {len(warnings)}\n")
-            f.write(f"- 🔵 Info: {len(infos)}\n\n")
-            if errors:
-                f.write("## 🔴 Errors\n\n")
-                for e in errors:
-                    f.write(f"- {e}\n")
-                f.write("\n")
-            if warnings:
-                f.write("## 🟡 Warnings\n\n")
-                for w in warnings:
-                    f.write(f"- {w}\n")
-                f.write("\n")
-            if infos:
-                f.write("## 🔵 Info\n\n")
-                for i in infos:
-                    f.write(f"- {i}\n")
-                f.write("\n")
-            if not (errors or warnings or infos):
-                f.write("_Wiki is clean — no issues found._\n")
+        lines = [
+            f"# Wiki Lint Report — {report['scanned_at']}",
+            "",
+            f"*Scanned {report['page_count']} pages*",
+            "",
+            f"- 🔴 Errors: {len(errors)}",
+            f"- 🟡 Warnings: {len(warnings)}",
+            f"- 🔵 Info: {len(infos)}",
+            "",
+        ]
+        for heading, entries in (
+            ("## 🔴 Errors", errors),
+            ("## 🟡 Warnings", warnings),
+            ("## 🔵 Info", infos),
+        ):
+            if entries:
+                lines.append(heading)
+                lines.append("")
+                lines.extend(f"- {entry}" for entry in entries)
+                lines.append("")
+        if not (errors or warnings or infos):
+            lines.append("_Wiki is clean — no issues found._")
+        _atomic_write_text(report_path, "\n".join(lines) + "\n")
         report["report_path"] = report_path
 
         # Log the lint pass

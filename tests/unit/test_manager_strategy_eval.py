@@ -1146,3 +1146,71 @@ def test_run_swarm_process_agent_exception_records_agent_error(
 
     assert portfolio_manager.agent_errors
     assert "provider exploded" in portfolio_manager.agent_errors[0]
+
+
+def test_agent_checkpoint_never_persists_simulated_results(tmp_path):
+    """Recovery must not resurrect fabricated metrics after a timeout."""
+    from aiminer.core.agent_checkpoint import (
+        load_agent_checkpoints,
+        persist_agent_checkpoint,
+    )
+
+    db = tmp_path / "cp.db"
+    state = {
+        "run_id": "run_sim",
+        "agent_id": "agent_1",
+        "role_prompt": "role_a",
+        "iteration": 1,
+        "code_expression": "Rank($close)",
+        "backtest_metrics": {"information_coefficient": 0.0},
+        "is_simulated": True,
+        "best_factor_snapshot": {
+            "iteration": 1,
+            "hypothesis": "sim",
+            "code": "Rank($close)",
+            "metrics": {"information_coefficient": 0.0},
+            "returns": {},
+            "is_simulated": True,
+        },
+    }
+
+    persist_agent_checkpoint(db, state)
+
+    assert load_agent_checkpoints(db, "run_sim") == []
+
+
+def test_agent_checkpoint_loader_ignores_legacy_simulated_rows(tmp_path):
+    """Rows written before the gate still must not be recovered."""
+    import json
+    import sqlite3
+
+    from aiminer.core.agent_checkpoint import (
+        ensure_agent_checkpoint_table,
+        load_agent_checkpoints,
+    )
+
+    db = tmp_path / "cp_legacy.db"
+    ensure_agent_checkpoint_table(db)
+    payload = {
+        "run_id": "run_old",
+        "agent_id": "agent_old",
+        "code": "Rank($close)",
+        "metrics": {"information_coefficient": 0.1},
+        "is_simulated": True,
+    }
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO agent_checkpoints"
+            " (run_id, agent_id, role, iteration, payload_json)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                "run_old",
+                "agent_old",
+                "role",
+                1,
+                json.dumps(payload),
+            ),
+        )
+        conn.commit()
+
+    assert load_agent_checkpoints(db, "run_old") == []

@@ -17,6 +17,16 @@ class TemplateRenderer:
         """Render a template by replacing placeholders with values."""
         if not template_name.endswith(".md"):
             template_name += ".md"
+        # A caller-controlled name must not escape the templates directory
+        # (e.g. "../../secrets.md"). Only plain file names are accepted.
+        if (
+            os.path.basename(template_name) != template_name
+            or template_name in {".md", "..md"}
+        ):
+            logger.warning(
+                f"Rejected unsafe template name: {template_name!r}"
+            )
+            return ""
 
         file_path = os.path.join(self.templates_dir, template_name)
         if not os.path.exists(file_path):
