@@ -197,3 +197,4 @@ regime_Yield: string   # Rising / Falling
 - [[volatility_scaled_overnight_information_persistence_versus_intraday_noise_reversal_factor_iter1]] — Volatility-Scaled Overnight Information Persistence versus Intraday Noise Reversal Factor
 - [[vwap_anchored_order_flow_imbalance_persistence_with_impact_adjusted_momentum_iter1]] — VWAP-Anchored Order Flow Imbalance Persistence with Impact-Adjusted Momentum
 - [[overnight_information_absorption_vs_intraday_liquidity_churn_spread__attention_weighted__iter1]] — Overnight Information Absorption vs Intraday Liquidity Churn Spread (Attention-Weighted)
+- [[turnover_decayed_cost_basis_overhang_reversion_factor__anchored_disposition_alpha__iter1]] — Turnover-Decayed Cost-Basis Overhang Reversion Factor (Anchored Disposition Alpha)

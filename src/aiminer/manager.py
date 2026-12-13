@@ -469,8 +469,22 @@ class PortfolioManager:
                 # Assign unique ID
                 new_factor["id"] = f"alpha_{uuid.uuid4().hex[:8]}"
                 final_pool.append(new_factor)
+                # Name the metric that actually drove admission: `val_ic` when
+                # the holdout is available, otherwise the train IC. Printing
+                # only perf_metric made "Accepted (IC: -0.0014)" look wrong
+                # even though the validation segment cleared the threshold.
+                perf = float(new_factor.get("perf_metric", 0.0) or 0.0)
+                val_ic = (new_factor.get("holdout_metrics") or {}).get(
+                    "val_ic"
+                )
+                metric_txt = (
+                    f"val_ic={float(val_ic):.4f}, IC={perf:.4f}"
+                    if val_ic is not None
+                    else f"IC={perf:.4f}"
+                )
                 logger.success(
-                    f"[Accepted] {new_factor['role'][:30]}... (IC: {new_factor['perf_metric']:.4f}) added to Alpha Pool."
+                    f"[Accepted] {new_factor['role'][:30]}... ({metric_txt}) "
+                    "added to Alpha Pool."
                 )
 
         self.alpha_pool = sorted(

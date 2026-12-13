@@ -1214,3 +1214,39 @@ def test_agent_checkpoint_loader_ignores_legacy_simulated_rows(tmp_path):
         conn.commit()
 
     assert load_agent_checkpoints(db, "run_old") == []
+
+
+def test_accepted_log_names_the_admission_metric(monkeypatch, tmp_path):
+    """Admission uses val_ic; the log must not look like a wrong-sign accept."""
+    from loguru import logger
+
+    monkeypatch.chdir(tmp_path)
+    pm = manager.PortfolioManager(
+        roles=[], data_backend="local", local_data_path=str(tmp_path)
+    )
+    messages = []
+    sink_id = logger.add(lambda m: messages.append(m), level="SUCCESS")
+
+    try:
+        pool = pm.evaluate_and_combine(
+            [
+                {
+                    "role": "volatility researcher",
+                    "hypothesis": "holdout admission",
+                    "perf_metric": -0.0014,
+                    "metrics": {"information_coefficient": -0.0014},
+                    "holdout_metrics": {"val_ic": 0.021},
+                    "returns": {
+                        f"2024-01-{d:02d}": 0.001 * d for d in range(1, 20)
+                    },
+                }
+            ]
+        )
+    finally:
+        logger.remove(sink_id)
+
+    assert len(pool) == 1
+    accepted = [m for m in messages if "added to Alpha Pool" in m]
+    assert accepted
+    assert "val_ic=0.0210" in accepted[0]
+    assert "IC=-0.0014" in accepted[0]
