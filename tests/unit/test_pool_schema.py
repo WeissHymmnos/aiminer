@@ -70,3 +70,23 @@ def test_schema_creation_is_idempotent(tmp_path):
     pool_io.ensure_alpha_pool_schema(db)
 
     assert _columns(db) == before
+
+
+def test_fresh_schema_has_the_query_indexes(tmp_path):
+    db = tmp_path / "indexed.db"
+    pool_io.ensure_alpha_pool_schema(db)
+
+    with sqlite3.connect(db) as conn:
+        indexes = {
+            row[1] for row in conn.execute("PRAGMA index_list(alpha_pool)")
+        }
+        plan = " ".join(
+            row[3]
+            for row in conn.execute(
+                "EXPLAIN QUERY PLAN SELECT id FROM alpha_pool "
+                "WHERE run_id='x'"
+            )
+        )
+
+    assert {"idx_alpha_timestamp", "idx_alpha_run_id"} <= indexes
+    assert "idx_alpha_run_id" in plan

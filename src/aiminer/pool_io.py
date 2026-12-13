@@ -139,6 +139,16 @@ def ensure_alpha_pool_schema_conn(conn: sqlite3.Connection) -> None:
             )
         except sqlite3.OperationalError as exc:
             logger.warning(f"[Pool] could not add column {name}: {exc}")
+    # Indexes must be created *after* the migration: a legacy table may not
+    # have run_id/timestamp yet. Result listing orders by timestamp and
+    # filters by run_id, and every creation path funnels through here.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_alpha_timestamp "
+        "ON alpha_pool(timestamp)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_alpha_run_id ON alpha_pool(run_id)"
+    )
 
 
 def ensure_alpha_pool_schema(db_path: str | Path) -> None:
