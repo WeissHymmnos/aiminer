@@ -67,6 +67,20 @@
 
 ## 执行记录
 
+### 2026-12-13 18:48 - 修复 GitHub CI：推送积压提交并跑通 push + dispatch 两条触发路径
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 让远端 `ci` workflow 对当前代码转绿（此前 origin/master 停在 `dcb2d0b`，本地领先 29 个提交） |
+| 触发来源 | 用户要求“修复github ci” |
+| 涉及模块 | `ci`（`.github/workflows/ci.yml` 未改动）；本轮只推送与验证 |
+| 复现方式 | `git fetch` 后 `git rev-list --left-right --count origin/master...master` → `behind=0 ahead=29`；`gh run list` 最新一次成功 run 仍是 2026-12-11 的 `dcb2d0b` |
+| 修改摘要 | 无代码改动：先在本地逐条复刻 workflow 步骤确认会绿，再 `git push origin master`（fast-forward `dcb2d0b..aea9dec`），随后 `gh workflow run ci.yml` 验证 dispatch 专属的 `backend-native` |
+| 验证命令 | `ruff check --no-cache`（全仓）<br>`OPENAI_API_KEY=mock… AIMINER_DISABLE_CHROMA=1 AIMINER_COST_BPS=5.0 PYTHONPATH=src pytest tests/unit -m "unit and not external and not native" -q`<br>`python -m compileall -q src/`<br>全新 venv：`python -m venv /tmp/ci-min && pip install -e . && python scripts/verify_minimal_install.py`<br>`cd frontend && npx tsc -b && npm test && npm run build`<br>`git push origin master`<br>`gh run watch 49098466617 --exit-status`<br>`gh workflow run ci.yml --ref master` + `gh run watch 49098970791 --exit-status` |
+| 验证结果 | 本地：ruff 干净；unit **3672 passed, 1 skipped**；compileall 通过；**全新 venv 仅装 core deps 后 minimal-install 审计 SUCCESS（20 模块）**（补装 `tomli` 后用 pyproject 派生黑名单再跑一次仍 SUCCESS，等同 CI 的 3.11 路径）；前端 `tsc -b` 通过、18 tests passed、build 通过。<br>远端 **push run 49098466617 = success**（`aea9dec`）：`backend-unit (3.10/3.11/3.12)`、`backend-minimal-install`、`frontend`、`credentials-probe` 全 success，`backend-native`/`backend-external` 按设计 skipped。<br>远端 **dispatch run 49098970791 = success**（`aea9dec`）：额外跑通 **`backend-native` success（11m45s，含 `cargo check --locked` → `maturin build --release` → native tests）**；`backend-external` 因未配置 `RQ_TOKEN` 正确 skipped（annotation 明确说明）。 |
+| 剩余风险 | 另有 `packaging.yml`（仅 `v*` tag 或手动 dispatch 触发的跨平台打包，不属于 push/PR 门禁），其最近三次手动 run 均为 April 的 failure 且日志已过期（410），当前无法从历史判断根因；完整验证需一次 30-60 分钟的三平台 Tauri/PyInstaller 构建，且默认 `publish_release=true` 会产生 Release，故本轮未触发。`backend-external` 仍从未真实执行（无 `RQ_TOKEN`）。 |
+| 下一步 | 如需打包流水线：用 `gh workflow run packaging.yml -f publish_release=false -f version=dev-ci-check` 触发并据实时日志修复；配置 `RQ_TOKEN` 后 dispatch 验证 external。 |
+
 ### 2026-12-13 16:32 - 运维脚本审计 + Rust 插件本地构建验证
 
 | 字段 | 内容 |
