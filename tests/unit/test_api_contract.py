@@ -1234,3 +1234,11 @@ def test_start_swarm_terminates_worker_when_registration_fails(
 
     assert created["process"].terminated is True
     assert created["process"].joined is True
+
+
+def test_count_rows_rejects_unsafe_identifiers():
+    """`_count_rows` interpolates identifiers; never accept caller input."""
+    mod = _module()
+
+    assert mod._count_rows("alpha_pool; DROP TABLE x", "run_id", "r") == 0
+    assert mod._count_rows("alpha_pool", "run_id) OR 1=1 --", "r") == 0

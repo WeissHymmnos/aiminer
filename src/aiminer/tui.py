@@ -971,7 +971,7 @@ class TUIApp(App):
                 return
 
             # Read back
-            with open(tmp_path, "r") as f:
+            with open(tmp_path, "r", encoding="utf-8", errors="replace") as f:
                 new_code = f.read().strip()
 
             if new_code:
@@ -1319,7 +1319,7 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
 
             err_str = traceback.format_exc()
             err_log = Path(self.db_path).with_name("backtest_error.log")
-            with open(err_log, "w") as f:
+            with open(err_log, "w", encoding="utf-8") as f:
                 f.write(err_str)
             self.query_one("#metrics-display", Static).update(
                 f"Error: {e}\nCheck {err_log}"
@@ -1427,7 +1427,7 @@ RRE: {(metrics.get("rre") or 0.0):.4f}
             err_log = Path(self.db_path).with_name(
                 "strategy_backtest_error.log"
             )
-            with open(err_log, "w") as f:
+            with open(err_log, "w", encoding="utf-8") as f:
                 f.write(err_str)
             metrics_widget.update(
                 f"Error: {e}\nCheck {err_log}"

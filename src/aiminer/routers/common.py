@@ -437,7 +437,18 @@ def _log_path(run_id: str) -> Path:
     return SWARM_RUN_DIR / f"{run_id}.jsonl"
 
 
+_SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 def _count_rows(table: str, column: str, value: str) -> int:
+    # Table/column are interpolated into SQL; they are literals today, but
+    # validate so a future caller cannot pass user input through.
+    if not (
+        _SAFE_IDENTIFIER_RE.fullmatch(table)
+        and _SAFE_IDENTIFIER_RE.fullmatch(column)
+    ):
+        logger.warning(f"[counts] rejecting unsafe identifier {table}.{column}")
+        return 0
     if not DB_PATH.exists():
         return 0
     try:
