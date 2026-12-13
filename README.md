@@ -125,42 +125,7 @@ PYTHONPATH=src python -m aiminer.manager \
 - `--engine {pandas,polars}`：在 `ricequant` 评估模式下选择 Pandas 或 Polars 算子执行引擎。
 - `--disable-early-stop`：禁用高 IC 与耐心值提前终止，强制跑满 `--iterations` 轮。
 
-### 3. 使用本地 Codex CLI 作为生成后端
-
-若本机已安装并登录 `codex` CLI，可将其作为文本生成模型接入（仅负责文本推理，RAG 向量化需配合 `--embedding-provider local` 或其他 Embedding API）：
-
-```bash
-PYTHONPATH=src python -m aiminer.manager \
-  --iterations 3 \
-  --mode ricequant \
-  --llm-provider codex \
-  --llm-model gpt-5.4 \
-  --llm-reasoning-effort xhigh \
-  --embedding-provider local \
-  --roles "量价反转研究员" \
-  --parallel
-```
-
-系统通过 `codex exec` 在只读临时会话中调用本地 CLI。可通过环境变量 `AIMINER_CODEX_CMD` 指定可执行文件路径，`AIMINER_CODEX_TIMEOUT_SECONDS` 调整单次调用超时，`AIMINER_CODEX_REASONING_EFFORT`（`low` / `medium` / `high` / `xhigh`）设置默认推理强度。Web 工作台的启动表单同样支持上述参数。
-
-### 4. 使用 OpenCode Go 网关（pi 的 `opencode-go` provider）
-
-若已在 `opencode` 控制台登录（pi 默认 provider 即 `opencode-go`），可直接复用同一把密钥：
-
-```bash
-export OPENCODE_API_KEY="oc_sk_..."
-export OPENCODE_GO_BASE_URL="https://opencode.ai/inference/go/openai/v1"
-export AIMINER_LLM_PROVIDER=opencode-go
-export AIMINER_LLM_MODEL=deepseek-v4.1-flash
-export AIMINER_LLM_REASONING_EFFORT=high
-```
-
-注意两点：
-
-- 该网关要求每个请求携带 `x-opencode-session` 路由头，AIMiner 会自动生成并复用进程级会话 ID，也可用 `OPENCODE_SESSION_ID` 固定。
-- `OPENAI_BASE_URL` 只对 `openai` provider 生效，不会泄漏到 `opencode-go`、`deepseek` 等其它 provider。
-
-### 5. 单智能体调试与终端工作台（TUI）
+### 3. 单智能体调试与终端工作台（TUI）
 
 调试单个研究闭环或算子路由时，可运行单 Agent 入口：
 
@@ -174,7 +139,7 @@ PYTHONPATH=src python -m aiminer.main --iterations 3 --mode ricequant
 PYTHONPATH=src python -m aiminer.tui
 ```
 
-### 6. 接口鉴权与任务终止状态
+### 4. 接口鉴权与任务终止状态
 
 在共享环境部署 Web/API 时，可通过环境变量开启访问控制：
 
