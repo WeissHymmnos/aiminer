@@ -67,6 +67,20 @@
 
 ## 执行记录
 
+### 2026-12-13 18:55 - 打包流水线（packaging.yml）修复：src 布局 + macOS DMG
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 让 `Cross-Platform Packaging` workflow 在当前代码上真正跑通（此前最近三次手动 run 均失败且日志过期） |
+| 触发来源 | 修复 github ci 时发现 `packaging.yml` 仍按 pre-`src/` 布局编写 |
+| 涉及模块 | `.github/workflows/packaging.yml`、`aiminer-backend.spec` |
+| 复现方式 | 手动 dispatch（`publish_release=false`，避免建 Release）后 `gh run view --log-failed`：`test-gate` 的 `py_compile api.py manager.py core/strategy.py tui.py` 报 `No such file or directory: 'api.py'`；修复该步后 `build-tauri (macos-15-intel)` 在 `bundle_dmg.sh` 处报 `Searching for mounted interstitial disk image using /dev/disk2s...` |
+| 修改摘要 | ① `test-gate`：`py_compile` 旧根路径 → `python -m compileall -q src/`；单测 `PYTHONPATH=.` → `PYTHONPATH=src`，并补齐与 `ci.yml` 一致的 hermetic 环境变量。② `aiminer-backend.spec`：入口 `api.py` → `src/aiminer/api.py`、`pathex=['src']`，hidden imports 由已不存在的 `agents`/`core`/`schemas`/`app_workflow` 改为 `collect_submodules('aiminer')`；`collect_dynamic_libs` 只保留插件扩展本身（仓库里的 Rust crate 目录会被当作 namespace package，否则会把全部 cargo 产物打进包里）。③ macOS 打包：Tauri 的 `dmg` 依赖 `bundle_dmg.sh`+Finder/AppleScript，在 runner 上既会抖动也会挂起（一次重试步骤卡住 40+ 分钟）→ macOS 只 `--bundles app`，随后用 `hdiutil create -srcfolder <aiminer.app> -format UDZO` 确定性生成 DMG；去掉重试/continue-on-error 逻辑。 |
+| 验证命令 | `gh workflow run packaging.yml --ref master -f version='' -f publish_release=false`<br>`gh run view <id> --json jobs`<br>`gh api repos/.../actions/runs/<id>/artifacts`<br>`gh run list --workflow ci.yml` |
+| 验证结果 | **run 49125257069 = success**（`publish_release` 按 `should_release=false` 跳过，未创建任何 Release）：`resolve-version`、`test-gate`、`build-frontend` success；`build-backend` 三平台（macos-15-intel / macos-latest / windows）全部 success；`build-tauri` 三平台全部 success。产物真实存在：`installers-x86_64-apple-darwin` 3.13GB、`installers-aarch64-apple-darwin` 3.12GB、`installers-x86_64-pc-windows-msvc` 1.41GB，另有三个 sidecar 与 `frontend-dist`；日志可见 `created: .../aiminer-x86_64-apple-darwin.dmg`（1.8G）。此前一次带 AppleScript 重试的 run `49114380919` 因重试步骤挂起被手动取消。同时 `ci` push run 在 `b0a8932`/`710f18e` 均 success。 |
+| 剩余风险 | ① `publish-release` 只按 `should_release` 门控，真正发版（tag）未在本轮验证；首次真实发版前建议先 `publish_release=false` 跑通一次（本轮已做）。② macOS DMG 用 `hdiutil` 生成，没有 Tauri 默认的 `/Applications` 快捷方式布局（功能不受影响）。③ Windows 打包耗时最长（NSIS ~2h 级），失败重试成本高。④ `backend-external` 仍无 `RQ_TOKEN`。 |
+| 下一步 | 需要发版时用 `gh workflow run packaging.yml -f version=vX.Y.Z -f publish_release=true` 验证 Release 附件；如需更漂亮的 DMG 布局，可在 hdiutil 镜像里加 `/Applications` 符号链接。 |
+
 ### 2026-12-13 18:48 - 修复 GitHub CI：推送积压提交并跑通 push + dispatch 两条触发路径
 
 | 字段 | 内容 |

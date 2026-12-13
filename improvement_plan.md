@@ -140,6 +140,17 @@
 
 **额外验证**：本机 `cargo check --locked` 通过、`maturin develop` 安装插件后 `pytest -m native` 9 passed / 7 skipped（skip 均为缺 `rqdatac`/`pdf_repro_agent`），装插件后的全量非 external 套件 3687 passed。
 
+## 2026-12-13 打包流水线修复（已完成）
+
+| 严重度 | 缺陷 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| P1 | `packaging.yml` test-gate 引用 pre-`src/` 文件（`api.py`/`core/`/`manager.py`）且 `PYTHONPATH=.` | 打包流水线第一步即失败，从未产出安装包 | ✅ 已修（`compileall src/` + `PYTHONPATH=src` + hermetic env） |
+| P1 | `aiminer-backend.spec` 分析 `api.py`、hidden imports 来自已不存在的顶层包 | 即使过了 test-gate，PyInstaller 也会失败/漏模块 | ✅ 已修（`src/aiminer/api.py`、`pathex=src`、`collect_submodules('aiminer')`） |
+| P2 | `collect_dynamic_libs('polars_plugins')` 会捡到仓库里全部 cargo 产物 | 安装包膨胀、混入无关 `.so` | ✅ 已修（只保留插件扩展） |
+| P1 | macOS DMG 由 `bundle_dmg.sh`+Finder 生成，在 runner 上抖动/挂起 | Intel 作业失败，重试步骤挂死 40+ 分钟 | ✅ 已修（`--bundles app` + `hdiutil create`） |
+
+验证：`packaging` run **49125257069 = success**（三平台 backend + 三平台 Tauri），产物 `installers-*` 3 个（1.41–3.13GB）+ 3 个 sidecar；`publish_release=false` 未创建 Release。
+
 ## P0：结果正确性与运行稳定性
 
 ### P0-1 本地/QLib 后端不得被 robustness 失败降级为模拟结果
