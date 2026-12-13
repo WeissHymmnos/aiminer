@@ -19,6 +19,15 @@ from loguru import logger
 from aiminer.core.exceptions import ManifestError
 
 
+def _as_bool(value: Any) -> bool:
+    """Parse a JSON/env-ish boolean without `bool("false") is True`."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _now_iso() -> str:
     """Return current UTC timestamp in ISO 8601 format."""
     return datetime.now(timezone.utc).isoformat()
@@ -158,8 +167,10 @@ class RunManifest:
         """Construct a RunManifest from dictionary."""
         required = [
             "run_id",
+            "created_at",
             "git_commit",
             "random_seed",
+            "date_window",
             "market_profile",
             "market_mode",
             "llm_config",
@@ -172,12 +183,12 @@ class RunManifest:
 
         return cls(
             run_id=str(data["run_id"]),
-            created_at=str(data.get("created_at") or _now_iso()),
+            created_at=str(data["created_at"]),
             git_commit=str(data["git_commit"]),
             git_branch=str(data.get("git_branch", "unknown")),
-            git_dirty=bool(data.get("git_dirty", False)),
+            git_dirty=_as_bool(data.get("git_dirty", False)),
             random_seed=int(data["random_seed"]),
-            date_window=dict(data.get("date_window") or {}),
+            date_window=dict(data["date_window"] or {}),
             market_profile=str(data["market_profile"]),
             market_mode=str(data["market_mode"]),
             llm_config=dict(data.get("llm_config") or {}),
@@ -239,6 +250,17 @@ class RunManifest:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, target)
+            # Make the rename durable across power loss, not just the data.
+            try:
+                dir_fd = os.open(
+                    str(target.parent), getattr(os, "O_DIRECTORY", 0)
+                )
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError as exc:
+                logger.debug(f"manifest: directory fsync skipped: {exc}")
             return target
         except Exception as e:
             if tmp.exists():

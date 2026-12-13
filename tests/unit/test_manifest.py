@@ -156,3 +156,36 @@ def test_manifest_universe_support(tmp_path: Path):
     diff = manifest.diff(other)
     assert "universe" in diff
     assert diff["universe"] == {"self": "csi300", "other": "csi500"}
+
+
+def test_manifest_requires_created_at_and_date_window():
+    base = {
+        "run_id": "r",
+        "git_commit": "abc",
+        "random_seed": 1,
+        "market_profile": "cn_stock",
+        "market_mode": "single",
+        "llm_config": {},
+    }
+    with pytest.raises(ManifestError, match="created_at"):
+        RunManifest.from_dict(dict(base, date_window={"a": "b"}))
+    with pytest.raises(ManifestError, match="date_window"):
+        RunManifest.from_dict(dict(base, created_at="2024-01-01T00:00:00"))
+
+
+def test_manifest_git_dirty_string_is_parsed_not_truthy():
+    data = {
+        "run_id": "r",
+        "created_at": "2024-01-01T00:00:00",
+        "git_commit": "abc",
+        "git_dirty": "false",
+        "random_seed": 1,
+        "date_window": {"market_start": "2020-01-01"},
+        "market_profile": "cn_stock",
+        "market_mode": "single",
+        "llm_config": {},
+    }
+
+    manifest = RunManifest.from_dict(data)
+
+    assert manifest.git_dirty is False

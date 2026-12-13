@@ -74,6 +74,13 @@ def resolve_embedding_device(use_gpu: bool = False) -> str:
     return "cuda"
 
 
+_BASE_URL_ENV = {
+    "openai": "OPENAI_BASE_URL",
+    "ollama": "OLLAMA_BASE_URL",
+    "vllm": "VLLM_BASE_URL",
+}
+
+
 def _use_forced_local(embedding_provider: str | None) -> bool:
     if (embedding_provider or "").strip().lower() == "local":
         return True
@@ -153,11 +160,19 @@ def resolve_embedding_backend(
         }
 
     model_name = defaults["model_name"]
+    # Resolve the base URL now, not at import time: `.env` may be loaded after
+    # this module is imported, which silently ignored OPENAI_BASE_URL et al.
+    api_base = defaults["api_base"]
+    env_var = _BASE_URL_ENV.get(provider)
+    if env_var:
+        override = (os.getenv(env_var) or "").strip()
+        if override:
+            api_base = override
     return {
         "mode": "api",
         "provider": provider,
         "model_name": model_name,
         "model_tag": f"{provider}_{model_name.replace('/', '_')}",
         "api_key": cfg["api_key"],
-        "api_base": defaults["api_base"],
+        "api_base": api_base,
     }

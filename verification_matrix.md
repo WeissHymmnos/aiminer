@@ -51,6 +51,8 @@
 | `settings-runtime-path` | 修改 `core/settings.py`、runtime path、reset workspace、env | `pytest -q tests/unit/test_settings.py tests/unit/test_runtime_paths.py tests/unit/test_reset_workspace.py` | `python scripts/reset_workspace.py --dry-run` | 路径统一、dry-run、backup、不得误删 tracked docs |
 | `docker-ci-packaging` | 修改 Dockerfile、compose、workflows、pytest markers、packaging | `docker compose config --services` | `docker compose --profile research --profile tui config --services`；CI dry review | 默认不循环运行、profile 隔离、build context、test gate |
 | `ci-frontend-tests` | 修改 `.github/workflows/ci.yml`、`frontend/tests/*` | `cd frontend && npm test`；`python scripts/verify_ci_matrix.py` | 对比 CI 步骤，确认 lint 范围与 job 步骤一致 | 前端单测必须在 CI 中执行；本地 lint 范围不得窄于 CI |
+| `holdout-splits` | 修改 `core/alphaeval/holdout.py`、切分日期、分段指标 | `pytest -q tests/unit/test_holdout_segmentation.py` | 用真实 run 检查 train/valid/oos 的 `n_days` 均非零 | 半开区间一致、无倒序/重叠、tz 与数值索引处理 |
+| `qlib-child` | 修改 `core/qlib_child.py`、子进程返回协议 | `pytest -q tests/unit/test_qlib_child.py` | 子进程跑一次真实表达式 | `is_simulated` 必须随 payload 返回；空结果不得报 ok |
 | `wiki-vault` | 修改 `core/wiki.py`、页面/backlink/index 写入、扫描缓存 | `pytest -q tests/unit/test_wiki_cache.py tests/unit/test_wiki_migrate_safety.py` | 并发写同一 target 页、`lint` 紧接写入 | 写入原子性、读-改-写加锁、缓存失效 |
 | `rag-store` | 修改 `core/rag.py`、`core/embeddings.py`、Chroma 目录 | `pytest -q tests/unit/test_rag_readiness.py` | 真实 Chroma 初始化一次 | 存储目录与 readiness 探针一致、embedding env 解析 |
 | `futures-panel` | 修改 `core/futures_panel.py`、面板筛选、缓存命名 | `pytest -q tests/unit/test_futures_pool_factors.py tests/unit/test_futures_exec_logic.py` | 真实 parquet/zip 跑一次 `load_*_panel` | 截面筛选只能用历史数据；缓存键包含数据源 |

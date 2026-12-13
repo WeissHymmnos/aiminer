@@ -266,3 +266,45 @@ def test_consecutive_degraded_streak_resets_on_healthy_period():
     mgr.record_evaluation("f1", ic=0.05)
     assert rec.status == FactorStatus.DEGRADED  # recovery disabled
     assert rec.consecutive_degraded_count == 0
+
+
+def test_recull_keeps_the_original_cull_timestamp(tmp_path):
+    from aiminer.core.lifecycle import FactorLifecycleManager
+
+    manager = FactorLifecycleManager()
+    manager.register_factor("f1", "Rank($close)", initial_ic=0.05)
+
+    first = manager.cull_factor("f1", reason="first")
+    original_ts = first.culled_at
+    second = manager.cull_factor("f1", reason="again")
+
+    assert second.culled_at == original_ts
+    assert second.cull_reason == "first"
+
+
+def test_reactivation_clears_stale_cull_and_degraded_markers(tmp_path):
+    from aiminer.core.lifecycle import FactorLifecycleManager
+
+    manager = FactorLifecycleManager(allow_recovery=True)
+    manager.register_factor("f1", "Rank($close)", initial_ic=0.05)
+    manager.degrade_factor("f1", reason="decay")
+    manager.cull_factor("f1", reason="bad")
+
+    record = manager.reactivate_factor("f1", reason="recovered")
+
+    assert record.status.value == "active"
+    assert record.culled_at is None
+    assert record.degraded_at is None
+    assert record.cull_reason is None
+
+
+def test_export_rejects_unsafe_table_names(tmp_path):
+    import pytest
+
+    from aiminer.core.lifecycle import FactorLifecycleManager, LifecycleError
+
+    manager = FactorLifecycleManager()
+    manager.register_factor("f1", "Rank($close)", initial_ic=0.05)
+
+    with pytest.raises(LifecycleError, match="Invalid SQLite table name"):
+        manager.export_to_sqlite(tmp_path / "lc.db", "x; DROP TABLE y")

@@ -8,6 +8,7 @@ from enum import Enum
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any, Dict, List, Optional
 import uuid
@@ -401,9 +402,17 @@ class FactorLifecycleManager:
     def cull_factor(
         self, factor_id: str, reason: str = ""
     ) -> FactorLifecycleRecord:
-        """Transition factor to CULLED status."""
+        """Transition factor to CULLED status.
+
+        Re-culling an already culled record keeps the original cull time and
+        reason: overwriting them erased when/why the factor was first removed.
+        """
         record = self.get_factor(factor_id)
         now_ts = _now_iso()
+        if record.status == FactorStatus.CULLED:
+            if not record.cull_reason and reason:
+                record.cull_reason = reason
+            return record
         record.status = FactorStatus.CULLED
         record.culled_at = now_ts
         record.updated_at = now_ts
@@ -426,6 +435,9 @@ class FactorLifecycleManager:
         record.consecutive_degraded_count = 0
         record.degradation_reason = None
         record.cull_reason = None
+        # An ACTIVE record must not still claim to be degraded/culled.
+        record.culled_at = None
+        record.degraded_at = None
         if reason:
             record.metadata["reactivation_reason"] = reason
         return record
@@ -549,10 +561,20 @@ class FactorLifecycleManager:
                 f"Failed to load lifecycle state from JSON: {e}"
             ) from e
 
+    @staticmethod
+    def _safe_table_name(table_name: str) -> str:
+        """Reject identifiers that could break out of an f-string SQL table."""
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(table_name)):
+            raise LifecycleError(
+                f"Invalid SQLite table name: {table_name!r}"
+            )
+        return str(table_name)
+
     def export_to_sqlite(
         self, db_path: str | Path, table_name: str = "factor_lifecycle"
     ) -> None:
         """Export lifecycle state into SQLite database."""
+        table_name = self._safe_table_name(table_name)
         db_file = str(db_path)
         Path(db_file).parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -630,6 +652,7 @@ class FactorLifecycleManager:
         allow_recovery: bool = True,
     ) -> FactorLifecycleManager:
         """Import factor lifecycle records from SQLite database."""
+        table_name = FactorLifecycleManager._safe_table_name(table_name)
         db_file = str(db_path)
         if not Path(db_file).exists():
             raise LifecycleError(f"Database file not found: {db_file}")

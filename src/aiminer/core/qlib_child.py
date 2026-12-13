@@ -58,6 +58,10 @@ def run_request(req: dict[str, Any]) -> dict[str, Any]:
     returns = getattr(ev, "daily_returns", None) or {}
     rows = len(returns) if hasattr(returns, "__len__") else 0
     ic = getattr(ev, "ic", None)
+    # `RiceQuantEval.__init__` pre-initialises ic to 0.0, so `ic is not None`
+    # is always true. Provenance matters more: a simulated evaluation must not
+    # cross the process boundary looking like a real one.
+    is_simulated = bool(getattr(ev, "is_simulated", False))
     metrics = {
         "ic_mean": ic,
         "rank_ic": getattr(ev, "rankic", None),
@@ -65,9 +69,17 @@ def run_request(req: dict[str, Any]) -> dict[str, Any]:
         "sharpe_ratio": getattr(ev, "sharpe", None),
         "max_drawdown": getattr(ev, "max_dd", None),
         "rows": rows,
+        "is_simulated": is_simulated,
         "via": "qlib_child",
     }
-    ok = ic is not None
+    if is_simulated:
+        return {
+            "ok": False,
+            "metrics": metrics,
+            "error": "simulated_metrics",
+            "error_type": "SimulatedEval",
+        }
+    ok = ic is not None and rows > 0
     return {
         "ok": bool(ok),
         "metrics": metrics,

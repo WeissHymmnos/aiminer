@@ -99,6 +99,15 @@
 | P2 | `date` 命名时间层退化成混池相关 | 相关系数虚高触发误剔除 | ✅ 已修 |
 | P2 | `futures_super` 静默丢弃表达式；缓存键忽略源路径 | 1 因子组合被当作预期；换书命中旧缓存 | ✅ 已修 |
 | P2 | `USE_LOCAL_EMBEDDING=1/yes/on` 不生效；内置数据探测依赖 CWD | 配置/启动行为不可预期 | ✅ 已修 |
+| P1 | holdout `_inside` 允许 OOS=窗口末日（分段是半开区间） | OOS 段为空、`oos_ic=None`，留出集被静默作废 | ✅ 已修 + 测试 |
+| P1 | 单边显式切分日期可产生倒序/重叠段且不报错 | 训练段吞掉全窗、验证/测试段为空或重叠 | ✅ 已修（`start<valid<oos<=end` 校验） |
+| P1 | qlib 子进程 `ok = ic is not None` 恒真且丢失 `is_simulated` | 模拟结果以“成功且真实”跨进程返回，破坏反污染不变量 | ✅ 已修 + 测试 |
+| P2 | 日志 stderr sink 按 level 作键 | 换 level 重复打印每行 | ✅ 已修（单 sink + 锁） |
+| P2 | manifest `created_at`/`date_window` 缺失时静默默认 | 截断 manifest 变成“刚创建、可复现”的假记录 | ✅ 已修（required + 真值解析 + 目录 fsync） |
+| P2 | lifecycle 重复 cull 覆盖原始时间；reactivate 残留 cull/degraded 标记；表名 f-string | 状态自相矛盾 + 标识符注入面 | ✅ 已修 |
+| P2 | 组合 risk_parity 回退后仍标 `method=risk_parity` | 持久化权重方法误标 | ✅ 已修 |
+| P2 | embeddings 的 base URL 在 import 时冻结；wiki bootstrap 全失败仍报成功 | 配置失效、误导性成功日志 | ✅ 已修 |
+| P2 | holdout 数值索引被转成 1970 日期、tz-aware 索引比较 TypeError | 分段静默为空 / 抛错 | ✅ 已修（告警返回空 + 去 tz） |
 
 **本轮未改（明确记录）**：RAG “count()>0 即视为完整”的初始化标记（需真实 Chroma 往返验证）；期货 roll 双边成本模型；`futures_super` 的筛选窗内计分；`agent_checkpoint` 的 simulated 恢复门控；`model_tag` 未含 `api_base`；wiki lint 报告非原子写；`TemplateRenderer` 路径拼接待接入时收紧。
 

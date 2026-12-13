@@ -89,6 +89,7 @@ def construct_portfolio(
     if df_clean.empty:
         raise ValueError("No overlapping dates found for the provided returns.")
 
+    effective_method = method
     if method == "equal":
         weights = calculate_equal_weights(df_clean)
     elif method == "inverse_vol":
@@ -98,6 +99,7 @@ def construct_portfolio(
             weights = calculate_risk_parity_weights(df_clean)
         except Exception:
             weights = calculate_inverse_volatility_weights(df_clean)
+            effective_method = "inverse_vol (risk_parity failed)"
     else:
         raise ValueError(f"Unknown portfolio construction method: {method}")
 
@@ -113,5 +115,5 @@ def construct_portfolio(
         "weights": weights.to_dict(),
         "portfolio_returns": portfolio_returns,
         "diversification_ratio": div_ratio,
-        "method": method,
+        "method": effective_method,
     }

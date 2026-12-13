@@ -42,6 +42,7 @@ class WikiBootstrapper:
         logger.info(
             "Wiki-ifying the shared knowledge base from RAG documents..."
         )
+        self._pages_created = 0
 
         # 1. Market Regime Baseline
         self._summarize_to_wiki(
@@ -73,7 +74,13 @@ class WikiBootstrapper:
             tags=["baseline", "taxonomy"],
         )
 
-        logger.success("✨ Shared knowledge base has been Wiki-ified!")
+        if getattr(self, "_pages_created", 0):
+            logger.success("✨ Shared knowledge base has been Wiki-ified!")
+        else:
+            logger.warning(
+                "Wiki bootstrap produced no pages (all syntheses failed); "
+                "baseline pages are unchanged."
+            )
 
     def _summarize_to_wiki(
         self,
@@ -127,3 +134,6 @@ class WikiBootstrapper:
             )
         except Exception as e:
             logger.error(f"Failed to synthesize Wiki page {title}: {e}")
+            return False
+        self._pages_created = getattr(self, "_pages_created", 0) + 1
+        return True

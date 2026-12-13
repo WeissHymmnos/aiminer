@@ -115,3 +115,45 @@ def test_eval_agent_holdout_isolation():
     assert holdout["full_ic"] == 0.0888
     assert holdout["val_ic"] == 0.0666
     assert holdout["oos_ic"] == 0.0333
+
+
+def test_default_oos_equal_to_window_end_does_not_void_the_holdout():
+    """The default OOS date must be strictly inside a half-open window."""
+    valid, oos = resolve_split_dates("2018-01-01", DEFAULT_OOS_SPLIT_DATE)
+
+    assert valid < oos < DEFAULT_OOS_SPLIT_DATE
+    # The OOS segment is non-empty for a real IC series covering the window.
+    dates = pd.date_range("2018-01-01", DEFAULT_OOS_SPLIT_DATE, freq="B")
+    ic = pd.Series(0.02, index=dates)
+    stats = segment_stats(ic, ic, ic, oos, None)
+    assert stats is not None and stats["n_days"] > 0
+
+
+def test_valid_split_outside_the_window_is_rejected():
+    with pytest.raises(ValueError, match="incompatible"):
+        resolve_split_dates("2020-01-01", "2020-12-31", "2030-01-01")
+
+
+def test_oos_split_outside_the_window_is_rejected():
+    with pytest.raises(ValueError, match="incompatible"):
+        resolve_split_dates("2020-01-01", "2020-12-31", None, "2022-06-01")
+
+
+def test_single_explicit_split_inside_the_window_is_honoured():
+    valid, oos = resolve_split_dates("2018-01-01", "2025-12-31", "2020-06-01")
+
+    assert valid == "2020-06-01"
+    assert "2020-06-01" < oos < "2025-12-31"
+
+
+def test_segment_stats_handles_tz_aware_index_and_rejects_numeric():
+    naive = pd.date_range("2020-01-01", periods=10, freq="D")
+    aware = naive.tz_localize("UTC")
+    ic = pd.Series(0.05, index=aware)
+
+    stats = segment_stats(ic, ic, ic, "2020-01-01", "2020-01-06")
+
+    assert stats is not None and stats["n_days"] == 5
+    # A positional index must not fabricate 1970 dates (silently empty).
+    positional = pd.Series(0.05, index=range(10))
+    assert segment_stats(positional, positional, positional, None, None) is None

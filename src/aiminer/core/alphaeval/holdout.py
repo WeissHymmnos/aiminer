@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
 
+from loguru import logger
 import numpy as np
 import pandas as pd
 
@@ -56,6 +57,12 @@ def resolve_split_dates(
                 f"valid_split_date {valid_split_date} must not be after "
                 f"oos_split_date {oos_split_date}."
             )
+        if not (start < valid < oos <= end):
+            logger.warning(
+                f"Explicit split dates {valid_split_date}/{oos_split_date} "
+                f"fall outside {start_date}..{end_date}; a segment will be "
+                "empty."
+            )
         return _fmt(valid), _fmt(oos)
 
     span = end - start
@@ -63,7 +70,9 @@ def resolve_split_dates(
     auto_oos = start + span * _AUTO_OOS_FRACTION
 
     def _inside(ts: pd.Timestamp) -> bool:
-        return start < ts <= end
+        # Segments are half-open (`[start, end)` in segment_stats), so a split
+        # exactly equal to `end` would leave the final segment empty.
+        return start < ts < end
 
     if valid_split_date is not None:
         valid = pd.Timestamp(valid_split_date)
@@ -73,6 +82,12 @@ def resolve_split_dates(
             if _inside(default_oos) and default_oos > valid
             else (valid + (end - valid) / 2)
         )
+        if not (start < valid < oos <= end):
+            raise ValueError(
+                f"valid_split_date {valid_split_date} is incompatible with the "
+                f"evaluation window {start_date}..{end_date}: segments would "
+                "be empty or overlap."
+            )
         return _fmt(valid), _fmt(oos)
 
     if oos_split_date is not None:
@@ -83,6 +98,12 @@ def resolve_split_dates(
             if _inside(default_valid) and default_valid < oos
             else start + (oos - start) * 0.75
         )
+        if not (start < valid < oos <= end):
+            raise ValueError(
+                f"oos_split_date {oos_split_date} is incompatible with the "
+                f"evaluation window {start_date}..{end_date}: segments would "
+                "be empty or overlap."
+            )
         return _fmt(valid), _fmt(oos)
 
     default_valid = pd.Timestamp(DEFAULT_VALID_SPLIT_DATE)
@@ -97,8 +118,23 @@ def resolve_split_dates(
 
 
 def _to_datetime_index(series: pd.Series) -> pd.Series:
-    if isinstance(series.index, pd.DatetimeIndex):
-        return series
+    index = series.index
+    if isinstance(index, pd.DatetimeIndex):
+        if index.tz is None:
+            return series
+        # Comparing a tz-aware index against a naive split date raises
+        # TypeError; segments are calendar windows, so drop the offset.
+        out = series.copy()
+        out.index = index.tz_localize(None)
+        return out
+    if pd.api.types.is_numeric_dtype(index.dtype):
+        # `pd.to_datetime` on positions yields 1970 timestamps, so every
+        # segment silently looked empty. Treat it as unusable and say so.
+        logger.warning(
+            "segment_stats received a numeric index; segment metrics will be "
+            "unavailable (expected a datetime index)."
+        )
+        return series.iloc[0:0]
     out = series.copy()
     out.index = pd.to_datetime(out.index, errors="coerce")
     return out[out.index.notna()]

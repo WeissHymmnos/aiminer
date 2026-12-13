@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from typing import Any
 
 from loguru import logger
@@ -29,6 +30,11 @@ VALID_LOG_LEVELS = (
 )
 DEFAULT_CONSOLE_LEVEL = "INFO"
 DEFAULT_FILE_LEVEL = "DEBUG"
+
+# One stderr sink at a time: the level may be updated, but a second sink would
+# print every line twice.
+_STDERR_SINK: dict[str, Any] = {"id": None, "level": None}
+_CONFIG_LOCK = threading.Lock()
 LOG_FILE_FORMAT = "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{line} - {message}"
 
 
@@ -57,8 +63,9 @@ def configure_logging(
 ) -> str:
     """Attach file/stderr sinks and return the effective console level.
 
-    Idempotent per (path, level): repeated calls reuse an existing sink so a
-    long-lived process (API, TUI) does not duplicate log lines.
+    Idempotent: repeated calls reuse the file sink and keep exactly one
+    stderr sink (its level is replaced in place), so a long-lived process
+    (API, TUI) never duplicates log lines.
     """
     console_level = (level or resolve_log_level()).upper()
     already = getattr(configure_logging, "_configured", None)
@@ -67,32 +74,40 @@ def configure_logging(
         configure_logging._configured = already  # type: ignore[attr-defined]
 
     logs_path = getattr(settings, "logs_path", None) if settings is not None else None
-    if logs_path is not None and file_level:
-        try:
-            logs_path.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            logger.debug(f"configure_logging: cannot create {logs_path}: {exc}")
-        else:
-            pattern = str(logs_path / "aiminer_{time:YYYY-MM-DD}.log")
-            key = (pattern, file_level.upper())
-            if key not in already:
-                logger.add(
-                    pattern,
-                    rotation="10 MB",
-                    retention="10 days",
-                    level=file_level.upper(),
-                    format=LOG_FILE_FORMAT,
-                    encoding="utf-8",
+    with _CONFIG_LOCK:
+        if logs_path is not None and file_level:
+            try:
+                logs_path.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                logger.debug(
+                    f"configure_logging: cannot create {logs_path}: {exc}"
                 )
-                already.add(key)
+            else:
+                pattern = str(logs_path / "aiminer_{time:YYYY-MM-DD}.log")
+                key = (pattern, file_level.upper())
+                if key not in already:
+                    logger.add(
+                        pattern,
+                        rotation="10 MB",
+                        retention="10 days",
+                        level=file_level.upper(),
+                        format=LOG_FILE_FORMAT,
+                        encoding="utf-8",
+                    )
+                    already.add(key)
 
-    if stderr:
-        key = ("stderr", console_level)
-        if key not in already:
-            logger.add(
-                sys.stderr,
-                level=console_level,
-                format=LOG_FILE_FORMAT,
-            )
-            already.add(key)
+        if stderr:
+            if _STDERR_SINK["level"] != console_level:
+                previous = _STDERR_SINK["id"]
+                if previous is not None:
+                    try:
+                        logger.remove(previous)
+                    except ValueError:
+                        pass
+                _STDERR_SINK["id"] = logger.add(
+                    sys.stderr,
+                    level=console_level,
+                    format=LOG_FILE_FORMAT,
+                )
+                _STDERR_SINK["level"] = console_level
     return console_level

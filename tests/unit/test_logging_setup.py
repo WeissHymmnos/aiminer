@@ -83,3 +83,22 @@ def test_manager_cli_configures_logging(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         manager.main(["--help"])
     assert "settings" in calls
+
+
+def test_stderr_sink_is_not_duplicated_when_level_changes():
+    import aiminer.core.logging_setup as logging_setup
+
+    logging_setup._STDERR_SINK.update(id=None, level=None)
+    before = len(logger._core.handlers)  # type: ignore[attr-defined]
+
+    configure_logging(stderr=True, level="DEBUG")
+    after_first = len(logger._core.handlers)  # type: ignore[attr-defined]
+    configure_logging(stderr=True, level="INFO")
+    after_second = len(logger._core.handlers)  # type: ignore[attr-defined]
+
+    assert after_first == before + 1
+    assert after_second == after_first
+    assert logging_setup._STDERR_SINK["level"] == "INFO"
+
+    logger.remove(logging_setup._STDERR_SINK["id"])
+    logging_setup._STDERR_SINK.update(id=None, level=None)
