@@ -339,13 +339,51 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Tauri 构建
+      - name: 清理遗留磁盘镜像 (macOS)
+        # bundle_dmg.sh uses Finder/AppleScript and fails when a previous run
+        # left an image mounted ("Searching for mounted interstitial disk
+        # image..."). Detach only images mounted under /Volumes.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -uo pipefail
+          DEVS=$(mount | awk '$1 ~ /^\/dev\/disk/ && $3 ~ /^\/Volumes\// {print $1}')
+          for dev in $DEVS; do
+            echo "detaching $dev"
+            hdiutil detach "$dev" -force || true
+          done
+
+      - name: Tauri 构建 (首次)
+        # `continue-on-error` keeps the job alive so the retry and the artifact
+        # steps can still run; a real double failure fails the retry step.
+        id: tauri_build
+        continue-on-error: true
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
           # 不在这里建 release, 留给 Stage 4 统一处理
+
+      - name: 清理磁盘镜像 (重试前, macOS)
+        if: steps.tauri_build.outcome == 'failure' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -uo pipefail
+          DEVS=$(mount | awk '$1 ~ /^\/dev\/disk/ && $3 ~ /^\/Volumes\// {print $1}')
+          for dev in $DEVS; do
+            echo "detaching $dev"
+            hdiutil detach "$dev" -force || true
+          done
+
+      - name: Tauri 构建 (DMG 抖动重试)
+        # The Rust build is cached, so this re-runs mostly the bundling stage.
+        if: steps.tauri_build.outcome == 'failure'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       - name: 收集安装包
         shell: bash
