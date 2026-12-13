@@ -1,14 +1,17 @@
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
+import pytest
 from scripts.reset_workspace import (
     DEFAULT_PURGE_AFTER_DAYS,
     SCOPE_TARGETS,
     build_plan,
     execute_plan,
     expand_scopes,
+    main,
     purge_old_trash,
 )
 
@@ -226,6 +229,65 @@ class TestPurgeOldTrash(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             removed = purge_old_trash(Path(tmp) / "does-not-exist")
             self.assertEqual(removed, [])
+
+
+
+def _aged_trash(root: Path, age_days: int = 30) -> Path:
+    batch = root / "results" / ".trash" / "20200101-000000"
+    batch.mkdir(parents=True, exist_ok=True)
+    (batch / "payload.json").write_text("x", encoding="utf-8")
+    old = time.time() - age_days * 86400
+    os.utime(batch, (old, old))
+    return batch
+
+
+class TestPurgeSafety(unittest.TestCase):
+    def test_dry_run_does_not_purge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch = _aged_trash(root)
+            rc = main(
+                [
+                    "--scope",
+                    "pool",
+                    "--root",
+                    str(root),
+                    "--purge",
+                    "--purge-after-days",
+                    "7",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(batch.exists(), "dry-run must not delete trash")
+
+    def test_confirm_purges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch = _aged_trash(root)
+            rc = main(
+                [
+                    "--scope",
+                    "pool",
+                    "--root",
+                    str(root),
+                    "--purge",
+                    "--purge-after-days",
+                    "7",
+                    "--confirm",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertFalse(batch.exists())
+
+    def test_purge_rejects_zero_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                purge_old_trash(Path(tmp), older_than_days=0)
+
+    def test_comma_separated_scopes_are_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = main(["--scope", "pool,memory", "--root", tmp])
+            self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":

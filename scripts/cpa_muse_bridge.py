@@ -226,9 +226,20 @@ async def chat_completions(
     upstream_payload["stream"] = True
 
     if stream:
-        client = httpx.AsyncClient(trust_env=False, timeout=600.0)
+
+        async def _stream_with_client():
+            # `async with` guarantees aclose() so pooled sockets/fds do not
+            # leak on every request.
+            async with httpx.AsyncClient(
+                trust_env=False, timeout=600.0
+            ) as stream_client:
+                async for chunk in _stream_responses(
+                    stream_client, upstream_payload, headers, req_model
+                ):
+                    yield chunk
+
         return StreamingResponse(
-            _stream_responses(client, upstream_payload, headers, req_model),
+            _stream_with_client(),
             media_type="text/event-stream",
         )
 

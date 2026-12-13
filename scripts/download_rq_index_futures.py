@@ -284,9 +284,28 @@ def _effective_contract_window(
     return start, end
 
 
-def _merge_and_write_parquet(path: Path, new_df: pd.DataFrame) -> int:
+def _write_parquet_atomic(frame: pd.DataFrame, path: Path) -> None:
+    """Write via a temp file + os.replace so an interrupt cannot leave a
+    truncated parquet at the canonical path (which the next run would treat
+    as a valid incremental cache)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        frame.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _merge_and_write_parquet(
+    path: Path, new_df: pd.DataFrame, *, replace: bool = False
+) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and not replace:
         existing = pd.read_parquet(path)
         merged = pd.concat([existing, new_df], ignore_index=True)
     else:
@@ -299,7 +318,7 @@ def _merge_and_write_parquet(path: Path, new_df: pd.DataFrame) -> int:
         .drop_duplicates(subset=["datetime"], keep="last")
     )
     validate_ohlcv_quality(merged, source=str(path))
-    merged.to_parquet(path, index=False)
+    _write_parquet_atomic(merged, path)
     return len(merged)
 
 
@@ -379,9 +398,9 @@ def download_contract_data(
             "quality": quality,
         }
 
-    if full_refresh and path.exists():
-        path.unlink()
-    row_count = _merge_and_write_parquet(path, frame)
+    # A full refresh replaces the file atomically instead of unlinking first:
+    # a crash in between used to lose the contract's whole history.
+    row_count = _merge_and_write_parquet(path, frame, replace=full_refresh)
     return {
         "instrument": meta.order_book_id,
         "frequency": frequency,
@@ -533,8 +552,7 @@ def build_dominant_data(
         .drop_duplicates(subset=["datetime"], keep="last")
     )
     validate_ohlcv_quality(merged, source=str(path))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    merged.to_parquet(path, index=False)
+    _write_parquet_atomic(merged, path)
     return {
         "underlying": underlying,
         "frequency": frequency,
@@ -551,7 +569,17 @@ def load_manifest(output_root: Path) -> dict[str, Any]:
         return {"runs": []}
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError) as exc:
+        backup = path.with_suffix(path.suffix + ".corrupt")
+        try:
+            path.replace(backup)
+        except OSError:
+            pass
+        print(
+            f"[manifest] {path} is unreadable ({exc}); moved to {backup.name} "
+            "and starting a fresh manifest.",
+            flush=True,
+        )
         return {"runs": []}
 
 

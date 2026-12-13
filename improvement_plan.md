@@ -123,6 +123,23 @@
 
 此前列出的其余项均已修复：RAG 完整性标记、`futures_super` 筛选窗内计分、`agent_checkpoint` 的 simulated 门控、wiki lint 报告原子写、`TemplateRenderer` 路径收紧（含 symlink）。
 
+## 2026-12-13 运维脚本审计轮（已完成）
+
+覆盖 `scripts/*`：`hermes_auto_runner`、`reset_workspace`、`download_qlib_data`、`download_rq_index_futures`、`cpa_muse_bridge`、`test_muse_robustness`、`query_pool`。
+
+| 严重度 | 缺陷 | 影响 | 状态 |
+| --- | --- | --- | --- |
+| P0 | `hermes_auto_runner.stop` 对 `state.json` 的 pid 直接 `killpg`，无 cmdline/run_id 校验 | 重启后 PID 复用 → 杀掉无关进程组 | ✅ 已修（归属校验 + 不可读时拒绝 + 5 测试） |
+| P1 | `reset_workspace --purge` 不受 `--confirm` 约束，`--purge-after-days 0` 可删新批次 | 文档所称的 dry-run 实际永久删除 | ✅ 已修（confirm 门控 + `>=1` + 4 测试） |
+| P1 | `download_rq_index_futures` 原地 `to_parquet`；全量刷新先 `unlink` | 中断后留下截断 parquet 并被当作有效增量缓存 | ✅ 已修（tmp+replace；`replace=True`） |
+| P1 | `download_qlib_data` 的 `all + --target-dir` 守卫不可达 | 两个区域解压进同一目录并返回 0（数据混合仍报成功） | ✅ 已修（`main()` 返回 2） |
+| P2 | 下载/解压子进程无超时；损坏 manifest 静默清空历史 | 卡死；增量历史丢失 | ✅ 已修（connect/max time + timeout；`.corrupt` 备份） |
+| P2 | `query_pool` 相对路径 + 可写连接 | 在错误 CWD 生成空库并报 `no such table` | ✅ 已修（仓库相对 + `mode=ro`） |
+| P2 | `cpa_muse_bridge` 流式客户端未关闭；`hermes` 组合刷新吞掉失败 | fd 泄漏；每日组合失败不可见 | ✅ 已修（`async with`；返回码+stderr 记录） |
+| P2 | `test_muse_robustness` 提交了凭据字面量并覆盖环境变量 | 仓库卫生 + 覆盖真实 key | ✅ 已修（`setdefault` + 本地占位） |
+
+**额外验证**：本机 `cargo check --locked` 通过、`maturin develop` 安装插件后 `pytest -m native` 9 passed / 7 skipped（skip 均为缺 `rqdatac`/`pdf_repro_agent`），装插件后的全量非 external 套件 3687 passed。
+
 ## P0：结果正确性与运行稳定性
 
 ### P0-1 本地/QLib 后端不得被 robustness 失败降级为模拟结果

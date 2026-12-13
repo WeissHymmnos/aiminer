@@ -6,13 +6,20 @@ Usage:
     python scripts/query_pool.py
 """
 
+from pathlib import Path
 import sqlite3
+import sys
 
-DB_PATH = "results/alpha_miner.db"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DB_PATH = REPO_ROOT / "results" / "alpha_miner.db"
 
 
 def main():
-    conn = sqlite3.connect(DB_PATH)
+    if not DB_PATH.exists():
+        print(f"database not found: {DB_PATH}", file=sys.stderr)
+        return 1
+    # Read-only URI: a plain connect() creates an empty DB in the CWD.
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     c = conn.cursor()
 
     c.execute("SELECT COUNT(*) FROM alpha_pool")

@@ -40,9 +40,14 @@ def download_url(region: str, release: str, source: str) -> str:
     return f"https://github.com/chenditc/investment_data/releases/download/{release}/{archive}"
 
 
-def _run(cmd: list[str]) -> None:
+def _run(cmd: list[str], *, timeout: float | None = None) -> None:
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True)
+    try:
+        subprocess.run(cmd, check=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"command timed out after {timeout}s: {' '.join(cmd)}"
+        ) from exc
 
 
 def download_archive(url: str, output_path: Path) -> None:
@@ -52,9 +57,35 @@ def download_archive(url: str, output_path: Path) -> None:
         tmp_path.unlink()
 
     if shutil.which("curl"):
-        _run(["curl", "-L", "--fail", "--retry", "3", "-o", str(tmp_path), url])
+        _run(
+            [
+                "curl",
+                "-L",
+                "--fail",
+                "--retry",
+                "3",
+                "--connect-timeout",
+                "30",
+                "--max-time",
+                "7200",
+                "-o",
+                str(tmp_path),
+                url,
+            ],
+            timeout=7300,
+        )
     elif shutil.which("wget"):
-        _run(["wget", "-O", str(tmp_path), url])
+        _run(
+            [
+                "wget",
+                "--timeout=60",
+                "--tries=3",
+                "-O",
+                str(tmp_path),
+                url,
+            ],
+            timeout=7300,
+        )
     else:
         raise RuntimeError("Neither curl nor wget is available.")
 
@@ -76,7 +107,8 @@ def extract_archive(archive_path: Path, target_dir: Path) -> None:
             "-C",
             str(target_dir),
             "--strip-components=1",
-        ]
+        ],
+        timeout=3600,
     )
 
 
@@ -261,6 +293,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    # `install_region`'s inner guard is unreachable once "all" is expanded;
+    # without this, both archives extract into the same --target-dir.
+    if args.region == "all" and args.target_dir:
+        print(
+            "--target-dir cannot be used with region=all",
+            file=sys.stderr,
+        )
+        return 2
     regions = ("cn", "us") if args.region == "all" else (args.region,)
     rc = 0
     for region in regions:

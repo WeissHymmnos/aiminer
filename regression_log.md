@@ -63,6 +63,20 @@
 
 ## 执行记录
 
+### 2026-12-13 16:32 - 运维脚本审计 + Rust 插件本地构建验证
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 覆盖此前只做过浅层检查的 `scripts/*` 运维脚本，并首次在本机真实编译/安装 Rust Polars 插件后跑全量 native 测试 |
+| 触发来源 | 用户要求“全面检查错误，优化改进项目”（续）；此前轮次未深入审计 download/reset/hermes/bridge 等脚本 |
+| 涉及模块 | `scripts/{hermes_auto_runner,reset_workspace,download_qlib_data,download_rq_index_futures,cpa_muse_bridge,test_muse_robustness,query_pool}.py`、`polars_plugins`（仅构建验证） |
+| 复现方式 | reviewer 只读审计 + 主线程逐条复核；Rust 侧 `cargo check --locked` 与 `maturin develop` 实跑 |
+| 修改摘要 | ① **P0 复用 PID 误杀**：`hermes_auto_runner.stop` 直接对 `state.json` 里的 pid 发 `killpg`，重启后 PID 复用会杀掉无关进程组 → 新增 `/proc/<pid>/cmdline` 归属校验（`aiminer.manager`/`manager.py`/run_id/hermes）；不匹配则清空状态；无法读取时拒绝发送信号。② **P1 dry-run 真删**：`reset_workspace --purge` 未受 `--confirm` 约束，且 `--purge-after-days 0` 可删除刚生成的批次 → 仅 `--confirm` 时删除、`<1` 拒绝、帮助文案同步。③ **P1 非原子 parquet**：`download_rq_index_futures` 原地 `to_parquet` + 全量刷新先 `unlink` → 改为 tmp+`os.replace`，`replace=True` 语义替代先删；损坏 manifest 先备份 `.corrupt` 再重置。④ **P1 死守卫**：`download_qlib_data` 的 `all + --target-dir` 检查在 `install_region` 内不可达（`all` 已展开）→ 移到 `main()` 并返回 2；curl/wget/tar 增加连接/总超时。⑤ **P2**：`query_pool` 改为仓库相对路径 + `mode=ro`（不再在 CWD 建空库）；`cpa_muse_bridge` 流式响应改用 `async with AsyncClient` 关闭连接；`hermes` 的每日组合刷新 `check` 退出码并打印 stderr 尾部；`test_muse_robustness` 移除提交的凭据字面量并改用 `setdefault`。 |
+| 验证命令 | `cargo check --locked`（polars_plugins）<br>`maturin develop` + `pytest -m native`<br>`PYTHONPATH=src pytest tests -m "not external"`<br>`python scripts/query_pool.py`（从 `/tmp` 运行）<br>`ruff check --no-cache` |
+| 验证结果 | ① Rust：`cargo check --locked` **Finished dev profile**；`maturin develop` 构建并安装插件，`import polars_plugins.polars_plugins` 成功（`compile_alpha` 可用）。② 装插件后 `pytest -m native` **9 passed, 7 skipped**（7 个 skip 均为缺少 `rqdatac`/`pdf_repro_agent`，与插件无关），全量非 external **3687 passed, 7 skipped**。③ 脚本修复新增 9 例测试：`test_hermes_runner_pid.py`（5）覆盖 manager 识别、复用 PID 拒绝、不可读时拒绝发信号；`test_reset_workspace.py`（+4）覆盖 dry-run 不删、confirm 删除、`older_than_days=0` 拒绝、逗号 scope。④ 真实执行：从 `/tmp` 跑 `query_pool.py` 正常读取 1896 行且**未**在 CWD 建库；`download_qlib_data.main(["all","--target-dir",…])` 返回 **2** 且不建目录；`import scripts.cpa_muse_bridge` / `test_muse_robustness` 通过。 |
+| 剩余风险 | ① `hermes` 的归属校验依赖 `/proc`（Linux）；非 Linux 上 `_pid_alive` 本就不可用。② `download_*` 的成功路径需要 RQ 凭据/网络，未在本机实跑（仅静态 + 单元级验证）。③ `cpa_muse_bridge` 仍是本机无鉴权中继（默认绑 127.0.0.1），若改 `HOST=0.0.0.0` 会成为局域网配额代理——已在剩余风险记录。④ `test_muse_robustness` 需要本地 bridge 才能实跑。 |
+| 下一步 | 需要时在有 RQ 凭据/网络的机器上跑一次 `download_rq_index_futures --run-suite`；评估给 `scripts/` 加 lint 规则禁止原地 `to_parquet`/`write_text`。 |
+
 ### 2026-12-13 04:05 - 第二轮缺陷复查（wiki/RAG/agents/futures）+ 12 组修复
 
 | 字段 | 内容 |

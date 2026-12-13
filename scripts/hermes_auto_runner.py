@@ -115,6 +115,36 @@ def _pid_alive(pid: int | None) -> bool:
         return False
 
 
+def _pid_cmdline(pid: int) -> str | None:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    return raw.replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
+def _pid_owns_runner(
+    pid: int, state: dict[str, Any] | None = None
+) -> bool | None:
+    """True/False when the pid is (not) an AIMiner manager; None if unknown.
+
+    state.json keeps the pid after an unclean death, and the OS may then
+    recycle it. Signalling an unverified pid group could kill an unrelated
+    service, so ownership is checked before anything is sent.
+    """
+    cmdline = _pid_cmdline(pid)
+    if cmdline is None:
+        return None
+    if "aiminer.manager" in cmdline or "manager.py" in cmdline:
+        return True
+    run_id = str((state or {}).get("run_id") or "")
+    if run_id and run_id in cmdline:
+        return True
+    if "hermes" in cmdline:
+        return True
+    return False
+
+
 def _active_pid(state: dict[str, Any] | None = None) -> int | None:
     state = state if state is not None else _load_state()
     pid = state.get("pid")
@@ -122,7 +152,15 @@ def _active_pid(state: dict[str, Any] | None = None) -> int | None:
         pid = int(pid)
     except (TypeError, ValueError):
         return None
-    return pid if _pid_alive(pid) else None
+    if not _pid_alive(pid):
+        return None
+    owns = _pid_owns_runner(pid, state)
+    if owns is False:
+        # Recycled pid: forget it instead of refusing to start (or killing it).
+        state.pop("pid", None)
+        _save_state(state)
+        return None
+    return pid
 
 
 def _in_auto_window(now: datetime | None = None) -> bool:
@@ -284,6 +322,20 @@ def stop(*, pause: bool = True, force: bool = False) -> int:
         print("not running")
         return 0
 
+    owns = _pid_owns_runner(pid, state)
+    if owns is False:
+        state.pop("pid", None)
+        _save_state(state)
+        print(f"stale pid={pid} is not an AIMiner manager; state cleared")
+        return 0
+    if owns is None:
+        # Cannot inspect the process: never blind-kill.
+        print(
+            f"refusing to stop pid={pid}: cannot verify it belongs to AIMiner",
+            file=sys.stderr,
+        )
+        return 1
+
     sig = signal.SIGKILL if force else signal.SIGTERM
     try:
         os.killpg(pid, sig)
@@ -402,14 +454,22 @@ def _update_daily_portfolio():
         )
         if not script_path.exists():
             script_path = ROOT / "scripts" / "alphamax_v8_portfolio.py"
-        subprocess.run(
+        completed = subprocess.run(
             [py, str(script_path), "--live"],
             cwd=str(ROOT),
             capture_output=True,
             timeout=300,
+            text=True,
         )
-    except Exception:
-        pass
+        if completed.returncode != 0:
+            tail = (completed.stderr or completed.stdout or "").strip()[-400:]
+            print(
+                f"[portfolio] {script_path.name} exited "
+                f"{completed.returncode}: {tail}",
+                file=sys.stderr,
+            )
+    except Exception as exc:
+        print(f"[portfolio] refresh failed: {exc}", file=sys.stderr)
 
 
 def tick() -> int:

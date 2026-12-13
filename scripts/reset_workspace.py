@@ -222,6 +222,10 @@ def purge_old_trash(
     now: float | None = None,
 ) -> list[str]:
     """Permanently delete trash batches older than the threshold."""
+    if int(older_than_days) < 1:
+        raise ValueError(
+            "older_than_days must be >= 1 (0 would delete brand-new batches)"
+        )
     if not trash_dir.exists():
         return []
     cutoff = (now if now is not None else time.time()) - older_than_days * 86400
@@ -291,8 +295,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--scope",
         action="append",
         default=None,
-        choices=VALID_SCOPES,
-        help="Scope(s) to reset. Repeat or comma-separate. Defaults to 'pool'.",
+        # No `choices`: the documented syntax allows comma-separated values,
+        # which argparse would reject. `expand_scopes` validates each token.
+        help=(
+            "Scope(s) to reset: "
+            + ", ".join(VALID_SCOPES)
+            + ". Repeat or comma-separate. Defaults to 'pool'."
+        ),
     )
     parser.add_argument(
         "--confirm",
@@ -308,7 +317,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--purge",
         action="store_true",
-        help="Also permanently delete trash batches older than --purge-after-days.",
+        help=(
+            "Also permanently delete trash batches older than "
+            "--purge-after-days. Requires --confirm."
+        ),
     )
     parser.add_argument(
         "--purge-after-days",
@@ -336,15 +348,29 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(render_result(summary))
 
     if args.purge:
-        trash_dir = args.root / TRASH_ROOT_REL
-        removed = purge_old_trash(
-            trash_dir, older_than_days=args.purge_after_days
-        )
-        print(
-            f"\nPurged {len(removed)} trash batches older than {args.purge_after_days}d"
-        )
-        for path in removed:
-            print(f"  - removed {path}")
+        if not args.confirm:
+            # `--purge` used to rmtree trash even in a documented dry-run.
+            print(
+                "\nPurge skipped (dry-run). Re-run with --confirm to delete "
+                f"trash batches older than {args.purge_after_days}d."
+            )
+        elif args.purge_after_days < 1:
+            print(
+                "[reset] --purge-after-days must be >= 1",
+                file=sys.stderr,
+            )
+            return 2
+        else:
+            trash_dir = args.root / TRASH_ROOT_REL
+            removed = purge_old_trash(
+                trash_dir, older_than_days=args.purge_after_days
+            )
+            print(
+                f"\nPurged {len(removed)} trash batches older than "
+                f"{args.purge_after_days}d"
+            )
+            for path in removed:
+                print(f"  - removed {path}")
 
     if not args.confirm:
         print(

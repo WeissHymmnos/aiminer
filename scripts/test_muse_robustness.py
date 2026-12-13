@@ -19,10 +19,12 @@ from typing import Any, Dict
 sys.path.insert(0, os.path.abspath("src"))
 
 # Set auth and base_url for CPAproxy
-os.environ["OPENAI_API_KEY"] = "huahongrui"
-os.environ["OpenAI_KEY"] = "huahongrui"
-os.environ["OPENAI_BASE_URL"] = "http://127.0.0.1:8317/v1"
-os.environ["AIMINER_DISABLE_CHROMA"] = "1"
+# Never bake a credential into the repo: take the key from the environment
+# (the bridge accepts any bearer token) and fall back to a local dummy.
+os.environ.setdefault("OPENAI_API_KEY", "local-bridge")
+os.environ["OpenAI_KEY"] = os.environ["OPENAI_API_KEY"]
+os.environ.setdefault("OPENAI_BASE_URL", "http://127.0.0.1:8317/v1")
+os.environ.setdefault("AIMINER_DISABLE_CHROMA", "1")
 os.environ["NO_PROXY"] = "localhost,127.0.0.1,::1"
 os.environ["no_proxy"] = "localhost,127.0.0.1,::1"
 
