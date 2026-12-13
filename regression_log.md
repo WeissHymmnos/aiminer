@@ -34,6 +34,9 @@
 
 | 日期 | 基线 | 结果 | 说明 |
 | --- | --- | --- | --- |
+| 2026-12-13 | `pytest tests/unit -m "unit and not external and not native"`（未装 polars_plugins） | 3660 passed, 1 skipped | 脚本审计轮后的 hermetic 基线 |
+| 2026-12-13 | `pytest tests/unit -m "unit and not external and not native"`（已 `maturin develop`） | 3669 passed, 1 skipped | 同一基线，装上可选 Rust 插件后仍绿（差异仅来自 native 用例不进 unit 选择） |
+| 2026-12-13 | `pytest tests -m "not external"`（已装插件） | 3696 passed, 7 skipped | 含 9 个 native 用例；7 个 skip 均为缺 `rqdatac`/`pdf_repro_agent` |
 | 2026-12-10 | `pytest tests/unit -m "unit and not external and not native"` | 3515 passed, 1 skipped | opencode-go/deepseek 接入 + hermetic 隔离后的 unit 基线（在带 ambient `AIMINER_*` 的 shell 下同样为绿） |
 | 2026-12-10 | `pytest tests -m "not external and not native"` | 3534 passed, 7 skipped, 9 deselected | 含 integration 与根目录测试的基线 |
 | 2026-12-10 | `ruff check --no-cache src tests scripts` | All checks passed | 80 列 Google style 基线 |
