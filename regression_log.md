@@ -67,6 +67,33 @@
 
 ## 执行记录
 
+### 2026-12-14 15:40 - 侧栏 Contributors 仍显示 claude：改为重建仓库（新 repo ID）
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | 让 GitHub 仓库首页侧栏 `Contributors` 不再出现 `claude`（此前 git 历史已重写，但侧栏仍显示 3 位贡献者） |
+| 触发来源 | 用户两次反馈“还是有，我刷新了”，要求“用任何方式去掉” |
+| 根因 | 经浏览器实测确认：**不是浏览器缓存**。GitHub 服务端 `GET /WeissHymmnos/aiminer/_sidebar`（带 `X-Requested-With: XMLHttpRequest`）返回 `contributorCount: 3`，含 `claude` 与 `vincent-cth`；而 `/graphs/contributors-data` 已是干净的 `["WeissHymmnos"]`。两者是**两套独立的统计存储**：Insights 图表由可达提交重算，首页侧栏是一张按 **repository ID** 维护的行，历史重写/强推/缓存穿透（`?cb=`）/可见性切换都不会使其失效。 |
+| 修改摘要 | 由于无法失效该行，改用**新的 repository ID**：① `git bundle create ~/aiminer-before-repo-recreate.bundle --all` 备份；② 新建 `WeissHymmnos/aiminer-transfer` 并以 SSH 推送 `master`（`bbbb7fa`）与 `finaince-312`（`72357e9`）——**提交 SHA 完全不变**；③ 校验新仓库 `/_sidebar` → `contributorCount: 0`；④ 旧仓库重命名为 `aiminer-archive-2026-12-13` 并转为 **private**（数据保留、公开不可见）；⑤ `aiminer-transfer` 重命名为 `aiminer`；⑥ 还原设置：description=null、issues/projects=true、wiki/discussions=false、delete_branch_on_merge=false、secret scanning 与 push protection 开启；⑦ 重新邀请 `vincent-cth`、`zyy00001`（write，pending）；⑧ 本地 `origin` URL 不变（同名），`git fetch` 正常。 |
+| 验证命令 | `curl -s -H 'X-Requested-With: XMLHttpRequest' https://github.com/WeissHymmnos/aiminer/_sidebar`<br>`git ls-remote --heads origin`<br>`gh run watch <id> --repo WeissHymmnos/aiminer`<br>浏览器读取侧栏渲染文本 |
+| 验证结果 | ① 侧栏 JSON：`contributors: (1, ['WeissHymmnos'])`。② 浏览器渲染：`Contributors 1 (1) WeissHymmnos`，页面上 `claude` 仅剩 `CLAUDE.md` 文件名一处。③ CI：新仓库 push run `49235032766 = success`（3.10/3.11/3.12、minimal-install、frontend、credentials-probe）。④ `git ls-remote`：`master=bbbb7fa`、`finaince-312=72357e9`，与本地一致。 |
+| 剩余风险 | ① 旧仓库的 Actions 历史、已关闭 PR #1、仓库创建时间与 star/watch 记录留在 `aiminer-archive-2026-12-13`（private）；如需彻底删除该备份，执行 `gh repo delete WeissHymmnos/aiminer-archive-2026-12-13`。② 两位协作者需重新接受邀请。③ 由于 SHA 未变，现有克隆无需重新 clone，`git fetch` 即可。④ 若仓库启用了依赖图/包链接，需在新仓库重新开启。 |
+| 下一步 | 待协作者接受邀请后确认权限；如需完全抹掉备份仓库，确认后删除。 |
+
+### 2026-12-14 01:55 - 从 Contributors 移除 claude + README 删除 Codex/OpenCode 段落
+
+| 字段 | 内容 |
+| --- | --- |
+| 目标 | ① 让 GitHub Collaborators/Contributors 列表不再出现 `claude`；② 按用户要求从 README 删除“本地 Codex CLI 后端”与“OpenCode Go 网关”两节 |
+| 触发来源 | 用户明确要求“去除里面的 claude”，随后指出两段 README 内容需要去除 |
+| 涉及模块 | git 历史（3 个 commit 的 message）、`README.md` |
+| 复现方式 | 无作者/提交者是 claude；`git log --all --format=%B \| grep -ciE "^co-authored-by:.*claude"` → **3**，均为 `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`（GitHub 会把 co-author 计入 Contributors） |
+| 修改摘要 | ① 先做全量备份 `git bundle create ~/aiminer-pre-claude-removal.bundle --all`；② 用 `git filter-branch --msg-filter`（只删除匹配该 trailer 的行）重写全部本地 refs；③ 校验：新旧 master **tree 完全一致**（`git diff` 为空）、作者身份统计不变、提交数不变（196），仅 3 个 commit 及其后代 SHA 变化；④ 清理 `refs/original`、`reflog expire --expire=now --all`、`gc --prune=now`；⑤ `--force-with-lease`（显式旧 SHA `master:0bd9745`、`finaince-312:99e0924`）强推 `master → dbfb8a2`、`finaince-312 → 72357e9`；⑥ `README.md` 删除 `### 3. 使用本地 Codex CLI…` 与 `### 4. 使用 OpenCode Go 网关…` 两节（-37 行），剩余小节顺延为 3（TUI）/4（鉴权与停止）。 |
+| 验证命令 | `git log --all --format=%B \| grep -icE "^co-authored-by:.*claude"`<br>`gh api repos/WeissHymmnos/aiminer/contributors?per_page=100`<br>`gh run list --limit 5`；`gh run watch <id>`<br>`git diff dbfb8a2~1..e4c39cb --stat` |
+| 验证结果 | ① 本地任何 ref 中不再有该 trailer（计数 **0**）。② GitHub Contributors API 现在只返回 **`WeissHymmnos (193)`**——`claude` 已消失。注意 `vincent-cth` 也一并从缓存列表消失：他的 11 个 commit 从未进入默认分支（`git log origin/master --author=vincent` = 0，只存在于未推送的本地 `merge/*`、`wip/*` 分支），之前的 listing 是默认分支历史重算前的旧缓存。③ CI：`master` push run **49142408351 = success**、dispatch run **49142957028 = success（含 `backend-native`）**，HEAD `e4c39cb`；force-push 触发的旧提交 run 49142210545（`dbfb8a2`）同样 success。④ `finaince-312` 的 push run 49142203109 = failure，但该分支自带的 `.github/workflows/ci.yml` 仍是 pre-`src/` 版本（`py_compile api.py manager.py core/strategy.py tui.py`），其 2026-08 的四次 run 也全部 failure，属分支既存问题、非本轮引入。 |
+| 剩余风险 | ① 历史重写改变 master 全部后代 SHA（`0bd9745 → dbfb8a2 → e4c39cb`），其他克隆需重新 clone 或 `reset --hard origin/master`；备份 bundle 位于 `~/aiminer-pre-claude-removal.bundle`（40MB）。② GitHub 的 Contributors 统计是缓存值，重算可能需要时间；当前已正确。③ `finaince-312` 分支仍是红色（其 workflow 过期），如需绿需 rebase 到 master 或更新该分支的 workflow。④ 其他文档（`instruction.md`、`PRODUCT_MANUAL.md`）仍描述 codex/opencode-go provider——按用户要求本轮只改 README。 |
+| 下一步 | 如需清掉 `finaince-312` 的红色 run：把该分支 rebase 到 master（会带入 post-src CI）或删除该分支；如需彻底移除 codex/opencode-go 文档，再清理其余 md。 |
+
 ### 2026-12-13 18:55 - 打包流水线（packaging.yml）修复：src 布局 + macOS DMG
 
 | 字段 | 内容 |
