@@ -79,10 +79,15 @@ jobs:
           pip install -r requirements.txt
 
       - name: Syntax check
-        run: python -m py_compile api.py manager.py core/strategy.py tui.py
+        # Paths follow the src/ layout; the old root-level files no longer exist.
+        run: python -m compileall -q src/
 
       - name: Hermetic unit tests
-        run: PYTHONPATH=. pytest tests/unit -m "unit and not external and not native" -q
+        env:
+          OPENAI_API_KEY: mock-openai-key-for-hermetic-ci
+          AIMINER_DISABLE_CHROMA: "1"
+          AIMINER_COST_BPS: "5.0"
+        run: PYTHONPATH=src pytest tests/unit -m "unit and not external and not native" -q
 
   # ============================================================
   # Stage 1: 前端构建 (一次构建, 全平台共用)

@@ -10,10 +10,9 @@ is_win = sys.platform.startswith('win')
 is_mac = sys.platform.startswith('darwin')
 ext = '.pyd' if is_win else '.so'
 
-hidden_imports = collect_submodules('agents') + \
-                 collect_submodules('core') + \
-                 collect_submodules('schemas') + \
-                 collect_submodules('app_workflow') + \
+# The package moved to src/aiminer; collect the whole package (agents, core,
+# schemas, app_workflow and routers all live under it now).
+hidden_imports = collect_submodules('aiminer') + \
                  ['uvicorn.protocols.http.httptools_impl',
                   'uvicorn.protocols.http.h11_impl',
                   'uvicorn.protocols.websockets.wsproto_impl',
@@ -31,7 +30,14 @@ datas += collect_data_files('rfc3987_syntax')
 
 # Rust 插件: 先尝试从 site-packages 收集 (CI 中通过 pip install wheel 安装),
 # 失败再回退到本地 maturin 构建产物
-binaries = list(collect_dynamic_libs('polars_plugins'))
+# Keep only the extension module itself: a repo checkout also exposes the
+# Rust crate directory as a namespace package, so collect_dynamic_libs would
+# otherwise bundle every cargo build artifact.
+binaries = [
+    (src, dst)
+    for src, dst in collect_dynamic_libs('polars_plugins')
+    if 'polars_plugins' in os.path.basename(src)
+]
 
 if not binaries:
     fallback_globs = [
@@ -71,8 +77,8 @@ excludes = [
 ]
 
 a = Analysis(
-    ['api.py'],
-    pathex=[],
+    ['src/aiminer/api.py'],
+    pathex=['src'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hidden_imports,
