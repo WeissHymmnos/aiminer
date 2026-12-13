@@ -413,6 +413,81 @@ if sys.argv[2] in names:
             context_parts.append("No relevant past experiences found.")
         return "\n".join(context_parts)
 
+    def _kb_marker_path(self) -> str:
+        return os.path.join(self.db_dir, ".knowledge_base.json")
+
+    def _read_kb_marker(self) -> Optional[Dict[str, object]]:
+        path = self._kb_marker_path()
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def _write_kb_marker(self, expected: int) -> None:
+        """Record the expected chunk count after a complete build."""
+        path = self._kb_marker_path()
+        tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+        try:
+            os.makedirs(self.db_dir, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "expected": int(expected),
+                        "docs_dir": self.docs_dir,
+                        "updated_at": utc_now().isoformat(),
+                    },
+                    fh,
+                )
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except OSError as exc:
+            logger.warning(f"Could not persist knowledge-base marker: {exc}")
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    def _knowledge_base_needs_rebuild(self) -> bool:
+        """True when a previous build stopped halfway.
+
+        Batches are committed incrementally, so a crash at batch k leaves
+        `count() > 0` and the old `count() > 0` short-circuit kept the corpus
+        truncated forever. The marker records how many chunks a *complete*
+        build produced.
+        """
+        try:
+            actual = int(self.knowledge_col.count())
+        except Exception as exc:
+            logger.debug(f"[RAG] count() failed during integrity check: {exc}")
+            return False
+        marker = self._read_kb_marker()
+        if marker is None:
+            # Legacy store: adopt the current size instead of forcing a long
+            # re-embed on existing deployments.
+            if actual > 0:
+                self._write_kb_marker(actual)
+            return False
+        marker_docs_dir = marker.get("docs_dir")
+        if marker_docs_dir not in (None, self.docs_dir):
+            logger.info(
+                "Knowledge-base source directory changed; rebuilding."
+            )
+            return True
+        try:
+            expected = int(marker.get("expected") or 0)
+        except (TypeError, ValueError):
+            expected = 0
+        if expected > 0 and actual < expected:
+            logger.warning(
+                f"Knowledge base is incomplete ({actual}/{expected} chunks); "
+                "rebuilding."
+            )
+            return True
+        return False
+
     def _init_knowledge_base(self):
         # Loads actual markdown/rst/txt docs from data/rag_docs into ChromaDB.
         if self.rebuild and self.knowledge_col.count() > 0:
@@ -425,10 +500,16 @@ if sys.argv[2] in names:
             )
 
         if self.knowledge_col.count() > 0:
-            logger.info(
-                f"Knowledge base already initialized with {self.knowledge_col.count()} documents."
+            if not self._knowledge_base_needs_rebuild():
+                logger.info(
+                    "Knowledge base already initialized with "
+                    f"{self.knowledge_col.count()} documents."
+                )
+                return
+            self.client.delete_collection("knowledge_base")
+            self.knowledge_col = self.client.get_or_create_collection(
+                "knowledge_base", embedding_function=self.embedding_fn
             )
-            return
 
         logger.info(f"Scanning {self.docs_dir} for knowledge base documents...")
 
@@ -483,6 +564,7 @@ if sys.argv[2] in names:
             logger.info(
                 f"Loading {len(all_chunks)} chunks into knowledge base..."
             )
+            completed = False
             try:
                 # Small batch size to avoid OOM on 11GB GPUs
                 batch_size = 8
@@ -492,9 +574,20 @@ if sys.argv[2] in names:
                         metadatas=all_metadatas[i : i + batch_size],
                         ids=all_ids[i : i + batch_size],
                     )
+                completed = True
                 logger.info("Knowledge base successfully populated.")
             except Exception as e:
-                logger.error(f"Failed to populate knowledge base: {e}")
+                logger.error(
+                    f"Failed to populate knowledge base: {e}; it will be "
+                    "rebuilt on the next start."
+                )
+            if completed:
+                try:
+                    self._write_kb_marker(int(self.knowledge_col.count()))
+                except Exception as exc:
+                    logger.debug(
+                        f"[RAG] could not record chunk count: {exc}"
+                    )
 
     def _safe_query(
         self, collection, query: str, n_results: int, max_retries: int = 3
