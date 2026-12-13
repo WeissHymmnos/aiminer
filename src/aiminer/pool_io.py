@@ -73,39 +73,72 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     os.replace(tmp_path, path)
 
 
-_CREATE_ALPHA_POOL = """
-CREATE TABLE IF NOT EXISTS alpha_pool (
-    id TEXT PRIMARY KEY,
-    role TEXT,
-    hypothesis TEXT,
-    code TEXT,
-    ic REAL,
-    rank_ic REAL,
-    report_path TEXT,
-    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-    metrics_json TEXT,
-    returns_json TEXT,
-    is_effective INTEGER,
-    perf_metric REAL,
-    selection_score REAL,
-    best_strategy_id TEXT,
-    best_strategy_metrics_json TEXT,
-    execution_style TEXT,
-    run_id TEXT,
-    agent_id TEXT,
-    iteration INTEGER,
-    evaluation_mode TEXT,
-    evaluation_engine TEXT,
-    data_backend TEXT,
-    market_mode TEXT,
-    market_profile TEXT,
-    llm_provider TEXT,
-    llm_model TEXT,
-    is_simulated INTEGER,
-    dsr REAL,
-    n_trials INTEGER
+# Single source of truth for the alpha_pool schema: (name, CREATE ddl,
+# ALTER ddl). `timestamp` cannot be added via ALTER with a non-constant
+# default, hence the separate ALTER type.
+_ALPHA_POOL_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("id", "TEXT PRIMARY KEY", "TEXT"),
+    ("role", "TEXT", "TEXT"),
+    ("hypothesis", "TEXT", "TEXT"),
+    ("code", "TEXT", "TEXT"),
+    ("ic", "REAL", "REAL"),
+    ("rank_ic", "REAL", "REAL"),
+    ("report_path", "TEXT", "TEXT"),
+    ("timestamp", "DATETIME DEFAULT CURRENT_TIMESTAMP", "DATETIME"),
+    ("metrics_json", "TEXT", "TEXT"),
+    ("returns_json", "TEXT", "TEXT"),
+    ("is_effective", "INTEGER", "INTEGER"),
+    ("perf_metric", "REAL", "REAL"),
+    ("selection_score", "REAL", "REAL"),
+    ("best_strategy_id", "TEXT", "TEXT"),
+    ("best_strategy_metrics_json", "TEXT", "TEXT"),
+    ("execution_style", "TEXT", "TEXT"),
+    ("run_id", "TEXT", "TEXT"),
+    ("agent_id", "TEXT", "TEXT"),
+    ("iteration", "INTEGER", "INTEGER"),
+    ("evaluation_mode", "TEXT", "TEXT"),
+    ("evaluation_engine", "TEXT", "TEXT"),
+    ("data_backend", "TEXT", "TEXT"),
+    ("market_mode", "TEXT", "TEXT"),
+    ("market_profile", "TEXT", "TEXT"),
+    ("llm_provider", "TEXT", "TEXT"),
+    ("llm_model", "TEXT", "TEXT"),
+    ("is_simulated", "INTEGER", "INTEGER"),
+    ("dsr", "REAL", "REAL"),
+    ("n_trials", "INTEGER", "INTEGER"),
 )
-"""
+
+_CREATE_ALPHA_POOL = (
+    "CREATE TABLE IF NOT EXISTS alpha_pool (\n"
+    + ",\n".join(
+        f"    {name} {create_ddl}"
+        for name, create_ddl, _alter_ddl in _ALPHA_POOL_COLUMNS
+    )
+    + "\n)"
+)
+
+
+def ensure_alpha_pool_schema_conn(conn: sqlite3.Connection) -> None:
+    """Create alpha_pool and add every canonical column that is missing.
+
+    A database written by an older version can lack columns the INSERT names;
+    sqlite then raised `OperationalError` and the whole run's factors were
+    lost. The migration diffs `PRAGMA table_info` against the canonical list
+    instead of maintaining a second hand-written ALTER list.
+    """
+    conn.execute(_CREATE_ALPHA_POOL)
+    existing = {
+        row[1] for row in conn.execute("PRAGMA table_info(alpha_pool)")
+    }
+    for name, _create_ddl, alter_ddl in _ALPHA_POOL_COLUMNS:
+        if name in existing:
+            continue
+        try:
+            conn.execute(
+                f"ALTER TABLE alpha_pool ADD COLUMN {name} {alter_ddl}"
+            )
+        except sqlite3.OperationalError as exc:
+            logger.warning(f"[Pool] could not add column {name}: {exc}")
 
 
 def ensure_alpha_pool_schema(db_path: str | Path) -> None:
@@ -113,15 +146,7 @@ def ensure_alpha_pool_schema(db_path: str | Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(path) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute(_CREATE_ALPHA_POOL)
-        for ddl in [
-            "ALTER TABLE alpha_pool ADD COLUMN dsr REAL",
-            "ALTER TABLE alpha_pool ADD COLUMN n_trials INTEGER",
-        ]:
-            try:
-                conn.execute(ddl)
-            except sqlite3.OperationalError:
-                pass
+        ensure_alpha_pool_schema_conn(conn)
 
 
 def load_alpha_pool_rows(

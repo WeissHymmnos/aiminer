@@ -51,6 +51,7 @@
 | `settings-runtime-path` | 修改 `core/settings.py`、runtime path、reset workspace、env | `pytest -q tests/unit/test_settings.py tests/unit/test_runtime_paths.py tests/unit/test_reset_workspace.py` | `python scripts/reset_workspace.py --dry-run` | 路径统一、dry-run、backup、不得误删 tracked docs |
 | `docker-ci-packaging` | 修改 Dockerfile、compose、workflows、pytest markers、packaging | `docker compose config --services` | `docker compose --profile research --profile tui config --services`；CI dry review | 默认不循环运行、profile 隔离、build context、test gate |
 | `ci-frontend-tests` | 修改 `.github/workflows/ci.yml`、`frontend/tests/*` | `cd frontend && npm test`；`python scripts/verify_ci_matrix.py` | 对比 CI 步骤，确认 lint 范围与 job 步骤一致 | 前端单测必须在 CI 中执行；本地 lint 范围不得窄于 CI |
+| `pool-schema` | 修改 `alpha_pool` 列、`pool_io` 持久化、schema 迁移 | `pytest -q tests/unit/test_pool_schema.py tests/unit/test_multiple_testing.py` | 用真实库只读比对 `PRAGMA table_info` 与 `_ALPHA_POOL_COLUMNS` | 旧库自动补列、行不丢、CREATE 幂等、无重复列 |
 | `operator-parity` | 新增/修改任一引擎的算子实现或签名 | `pytest -q tests/unit/test_operator_parity.py tests/unit/test_cross_engine_consistency.py` | 手工试跑新算子在两引擎上的表达式 | 必需/可选参数个数一致；同一表达式两引擎数值一致 |
 | `holdout-splits` | 修改 `core/alphaeval/holdout.py`、切分日期、分段指标 | `pytest -q tests/unit/test_holdout_segmentation.py` | 用真实 run 检查 train/valid/oos 的 `n_days` 均非零 | 半开区间一致、无倒序/重叠、tz 与数值索引处理 |
 | `qlib-child` | 修改 `core/qlib_child.py`、子进程返回协议 | `pytest -q tests/unit/test_qlib_child.py` | 子进程跑一次真实表达式 | `is_simulated` 必须随 payload 返回；空结果不得报 ok |

@@ -21,7 +21,10 @@ from aiminer.core.agent_checkpoint import (
 from aiminer.core.alphaeval.multiple_testing import deflated_sharpe_ratio
 from aiminer.core.constants import TRADING_DAYS_PER_YEAR
 from aiminer.core.strategy import ensure_strategy_table
-from aiminer.pool_io import persist_alpha_pool_rows
+from aiminer.pool_io import (
+    ensure_alpha_pool_schema_conn,
+    persist_alpha_pool_rows,
+)
 
 
 @contextlib.contextmanager
@@ -71,131 +74,9 @@ def init_portfolio_db(
     with _connect_db(db_file) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         cursor = conn.cursor()
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS alpha_pool (
-                id TEXT PRIMARY KEY,
-                role TEXT,
-                hypothesis TEXT,
-                code TEXT,
-                ic REAL,
-                rank_ic REAL,
-                report_path TEXT,
-                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-                metrics_json TEXT,
-                returns_json TEXT,
-                is_effective INTEGER,
-                perf_metric REAL,
-                selection_score REAL,
-                best_strategy_id TEXT,
-                best_strategy_metrics_json TEXT,
-                execution_style TEXT,
-                run_id TEXT,
-                agent_id TEXT,
-                iteration INTEGER,
-                evaluation_mode TEXT,
-                evaluation_engine TEXT,
-                data_backend TEXT,
-                market_mode TEXT,
-                market_profile TEXT,
-                llm_provider TEXT,
-                llm_model TEXT,
-                is_simulated INTEGER,
-                dsr REAL,
-                n_trials INTEGER
-            )
-            """
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_alpha_timestamp ON "
-            "alpha_pool(timestamp)"
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_alpha_run_id ON alpha_pool(run_id)"
-        )
-
-        # Idempotent migration for existing columns
-        for col, ddl in [
-            (
-                "metrics_json",
-                "ALTER TABLE alpha_pool ADD COLUMN metrics_json TEXT",
-            ),
-            (
-                "returns_json",
-                "ALTER TABLE alpha_pool ADD COLUMN returns_json TEXT",
-            ),
-            (
-                "is_effective",
-                "ALTER TABLE alpha_pool ADD COLUMN is_effective INTEGER",
-            ),
-            (
-                "perf_metric",
-                "ALTER TABLE alpha_pool ADD COLUMN perf_metric REAL",
-            ),
-            (
-                "selection_score",
-                "ALTER TABLE alpha_pool ADD COLUMN selection_score REAL",
-            ),
-            (
-                "best_strategy_id",
-                "ALTER TABLE alpha_pool ADD COLUMN best_strategy_id TEXT",
-            ),
-            (
-                "best_strategy_metrics_json",
-                "ALTER TABLE alpha_pool ADD COLUMN best_strategy_metrics_json TEXT",
-            ),
-            (
-                "execution_style",
-                "ALTER TABLE alpha_pool ADD COLUMN execution_style TEXT",
-            ),
-            ("run_id", "ALTER TABLE alpha_pool ADD COLUMN run_id TEXT"),
-            ("agent_id", "ALTER TABLE alpha_pool ADD COLUMN agent_id TEXT"),
-            (
-                "iteration",
-                "ALTER TABLE alpha_pool ADD COLUMN iteration INTEGER",
-            ),
-            (
-                "evaluation_mode",
-                "ALTER TABLE alpha_pool ADD COLUMN evaluation_mode TEXT",
-            ),
-            (
-                "evaluation_engine",
-                "ALTER TABLE alpha_pool ADD COLUMN evaluation_engine TEXT",
-            ),
-            (
-                "data_backend",
-                "ALTER TABLE alpha_pool ADD COLUMN data_backend TEXT",
-            ),
-            (
-                "market_mode",
-                "ALTER TABLE alpha_pool ADD COLUMN market_mode TEXT",
-            ),
-            (
-                "market_profile",
-                "ALTER TABLE alpha_pool ADD COLUMN market_profile TEXT",
-            ),
-            (
-                "llm_provider",
-                "ALTER TABLE alpha_pool ADD COLUMN llm_provider TEXT",
-            ),
-            (
-                "llm_model",
-                "ALTER TABLE alpha_pool ADD COLUMN llm_model TEXT",
-            ),
-            (
-                "is_simulated",
-                "ALTER TABLE alpha_pool ADD COLUMN is_simulated INTEGER",
-            ),
-            ("dsr", "ALTER TABLE alpha_pool ADD COLUMN dsr REAL"),
-            (
-                "n_trials",
-                "ALTER TABLE alpha_pool ADD COLUMN n_trials INTEGER",
-            ),
-        ]:
-            try:
-                cursor.execute(ddl)
-            except sqlite3.OperationalError:
-                pass  # column already exists
+        # Single canonical schema/migration lives in pool_io so the two
+        # hand-maintained copies cannot drift.
+        ensure_alpha_pool_schema_conn(conn)
 
         # Portfolio table
         cursor.execute(
