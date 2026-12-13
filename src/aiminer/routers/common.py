@@ -142,16 +142,6 @@ def _json_dumps(payload: Dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-_ALPHA_POOL_OPTIONAL_COLUMNS: Dict[str, str] = {
-    "selection_score": "REAL",
-    "best_strategy_id": "TEXT",
-    "best_strategy_metrics_json": "TEXT",
-    "execution_style": "TEXT",
-    "run_id": "TEXT",
-    "dsr": "REAL",
-    "n_trials": "INTEGER",
-}
-
 _STRATEGY_BACKTEST_OPTIONAL_COLUMNS: Dict[str, str] = {
     "template_name": "TEXT",
     "rationale": "TEXT",
@@ -197,40 +187,6 @@ _STRATEGY_LIST_COLUMNS = (
     "selection_score",
     "is_primary",
 )
-
-_ALPHA_POOL_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS alpha_pool (
-    id TEXT PRIMARY KEY,
-    role TEXT,
-    hypothesis TEXT,
-    code TEXT,
-    ic REAL,
-    rank_ic REAL,
-    report_path TEXT,
-    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-    metrics_json TEXT,
-    returns_json TEXT,
-    is_effective INTEGER,
-    perf_metric REAL,
-    selection_score REAL,
-    best_strategy_id TEXT,
-    best_strategy_metrics_json TEXT,
-    execution_style TEXT,
-    run_id TEXT,
-    agent_id TEXT,
-    iteration INTEGER,
-    evaluation_mode TEXT,
-    evaluation_engine TEXT,
-    data_backend TEXT,
-    market_mode TEXT,
-    market_profile TEXT,
-    llm_provider TEXT,
-    llm_model TEXT,
-    is_simulated INTEGER,
-    dsr REAL,
-    n_trials INTEGER
-)
-"""
 
 _STRATEGY_BACKTESTS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS strategy_backtests (
@@ -298,16 +254,15 @@ def _ensure_optional_columns(
 
 
 def _ensure_alpha_pool_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(_ALPHA_POOL_TABLE_SQL)
-    _ensure_optional_columns(conn, "alpha_pool", _ALPHA_POOL_OPTIONAL_COLUMNS)
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_alpha_timestamp ON "
-        "alpha_pool(timestamp)"
-    )
-    if "run_id" in _table_columns(conn, "alpha_pool"):
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_alpha_run_id ON alpha_pool(run_id)"
-        )
+    """Delegate to the canonical schema/migration in `pool_io`.
+
+    The router used to keep a third copy of the DDL with a 7-column ALTER
+    list, so an older database could still be missing columns the queries and
+    the writer need.
+    """
+    from aiminer.pool_io import ensure_alpha_pool_schema_conn
+
+    ensure_alpha_pool_schema_conn(conn)
 
 
 def _ensure_strategy_backtests_schema(conn: sqlite3.Connection) -> None:

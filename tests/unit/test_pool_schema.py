@@ -90,3 +90,23 @@ def test_fresh_schema_has_the_query_indexes(tmp_path):
 
     assert {"idx_alpha_timestamp", "idx_alpha_run_id"} <= indexes
     assert "idx_alpha_run_id" in plan
+
+
+def test_api_schema_ensure_upgrades_a_legacy_alpha_pool(tmp_path):
+    """The router used to migrate only 7 of the 29 columns."""
+    from aiminer import api as api_module
+
+    db = tmp_path / "api_legacy.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE alpha_pool (id TEXT PRIMARY KEY)")
+        api_module._ensure_db_schema(conn)
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(alpha_pool)")
+        }
+        indexes = {
+            row[1] for row in conn.execute("PRAGMA index_list(alpha_pool)")
+        }
+
+    canonical = {name for name, _c, _a in pool_io._ALPHA_POOL_COLUMNS}
+    assert canonical <= columns
+    assert {"idx_alpha_timestamp", "idx_alpha_run_id"} <= indexes
