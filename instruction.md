@@ -331,9 +331,10 @@ SQLite 主数据库位于 `results/alpha_miner.db`（开启 `PRAGMA journal_mode
 
 - **hermetic 隔离**：`tests/conftest.py` 的 autouse fixture 会清除 shell 中残留的 `AIMINER_*`、各 provider 密钥与 base URL，避免本机环境改变测试结论；确实需要真实环境时设置 `AIMINER_TEST_ALLOW_AMBIENT_ENV=1`。
 - **日志级别**：`AIMINER_LOG_LEVEL`（`TRACE`…`CRITICAL`，非法值告警回退 `INFO`）控制控制台与 API worker 的日志级别，文件 sink 固定记录 `DEBUG`；排查降级路径（如 `*: ignoring non-fatal failure: …`）时改这个变量即可，无需改代码。
+- **切分窗口**：`AIMINER_VALID_SPLIT_DATE` / `AIMINER_OOS_SPLIT_DATE` 可覆盖默认切分日；显式日期必须满足 `start < valid < oos <= end`，否则 `resolve_split_dates` 直接报错。默认日期落在窗口外时自动按 60/20/20 切分，OOS 段只报告、不参与选样。
 
 ### 7.2 演进与维护检查项
 
-1. **新增算子**：须同时在 `FactorAgent` 白名单、`SafeEvalTransformer`（Pandas 路径）与 `PolarsEngine`（Polars 路径）中注册实现，并在 `tests/test_numerical_consistency.py` 中补充双引擎数值一致性用例。
+1. **新增算子**：须同时在 `FactorAgent` 白名单、`SafeEvalTransformer`（Pandas 路径）、`PolarsEngine`（Polars 路径）与 `dry_run` mock 中注册实现；除在 `tests/unit/test_cross_engine_consistency.py` 补充双引擎数值一致性用例外，还必须通过 `tests/unit/test_operator_parity.py`（比对两侧必需/可选参数个数，防止“一个引擎接受、另一个 `TypeError`”）。
 2. **调整策略字段**：修改 `StrategyConfig` 时，需同步更新 `src/aiminer/core/strategy.py`、`src/aiminer/core/manual_runner.py`（缓存键计算）、`src/aiminer/routers/strategy.py`、`src/aiminer/tui.py` 以及 `frontend/src/pages/StrategyBacktestPage.tsx`。
 3. **新增 HTTP 路由**：在 `src/aiminer/routers/` 下对应子模块定义路由后，需在 `src/aiminer/api.py` 中重导出处理函数，保持向后兼容与单元测试可挂载性。
