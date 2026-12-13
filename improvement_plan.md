@@ -66,12 +66,7 @@
 | P2 | `start_web.sh` 用无参 `wait -n`（真机 `--prod` 验证发现） | 脚本等 `xdg-open` 立刻返回 → EXIT trap 把刚启动的后端杀掉 | ✅ 已修（PID 轮询） |
 | P3 | TUI 列表无 LIMIT、sqlite 连接不关闭、崩溃日志写 CWD | 大池卡死 / 句柄泄漏 / 只读目录写失败 | ✅ 已修 |
 
-**仍未改（均为产品决策或需外部工具链）**：
-
-- 期货 roll 的双边成本模型（当前 roll 归零但未计成本，属成本口径决策）。
-- `embeddings.model_tag` 未含 `api_base`（加入会改变目录名并触发全量重嵌，需先定迁移策略）。
-
-此前列出的其余项均已修复：RAG 完整性标记、`futures_super` 筛选窗内计分、`agent_checkpoint` 的 simulated 门控、wiki lint 报告原子写、`TemplateRenderer` 路径收紧（含 symlink）。
+**本轮未改（明确记录）**：
 
 - 未认证默认仍是 fail-open（安全默认属产品决策，且会破坏本地零配置体验）。
 - `wait_for(to_thread(...))` 只能让请求超时返回，线程内工作不会中止；协作式 deadline 待做。
@@ -121,7 +116,12 @@
 | P3 | `TemplateRenderer` 只挡 `../`，symlink 可逃逸 | 若接入 HTTP 可读任意 `.md` | ✅ 已修（realpath 包含性校验 + 测试） |
 | — | `data_contract` `extra="ignore"` | 审计怀疑静默丢字段 | ✅ 复核为无影响（验证器逐列校验，不按行实例化模型） |
 
-**本轮未改（明确记录）**：RAG “count()>0 即视为完整”的初始化标记（需真实 Chroma 往返验证）；期货 roll 双边成本模型；`futures_super` 的筛选窗内计分；`agent_checkpoint` 的 simulated 恢复门控；`model_tag` 未含 `api_base`；wiki lint 报告非原子写；`TemplateRenderer` 路径拼接待接入时收紧。
+**仍未改（均为产品决策或需外部工具链）**：
+
+- 期货 roll 的双边成本模型（当前 roll 归零但未计成本，属成本口径决策）。
+- `embeddings.model_tag` 未含 `api_base`（加入会改变目录名并触发全量重嵌，需先定迁移策略）。
+
+此前列出的其余项均已修复：RAG 完整性标记、`futures_super` 筛选窗内计分、`agent_checkpoint` 的 simulated 门控、wiki lint 报告原子写、`TemplateRenderer` 路径收紧（含 symlink）。
 
 ## P0：结果正确性与运行稳定性
 
