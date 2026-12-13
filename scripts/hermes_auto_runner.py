@@ -123,26 +123,83 @@ def _pid_cmdline(pid: int) -> str | None:
     return raw.replace(b"\x00", b" ").decode("utf-8", "replace")
 
 
+_RUNNER_MARKERS = (
+    "aiminer.manager",
+    "manager.py",
+    "aiminer.main",
+    "main.py",
+    "hermes",
+)
+
+
+def _pid_started_at(pid: int) -> float | None:
+    """Epoch seconds when `pid` started (Linux /proc), or None."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(
+            encoding="utf-8", errors="replace"
+        )
+        # Field 22 (1-based) is starttime in clock ticks since boot. Split on
+        # the last ')' because comm may contain spaces/parentheses.
+        start_ticks = int(stat.rsplit(")", 1)[1].split()[19])
+        btime = next(
+            int(line.split()[1])
+            for line in Path("/proc/stat")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.startswith("btime ")
+        )
+        hz = os.sysconf("SC_CLK_TCK")
+        return btime + start_ticks / float(hz)
+    except (OSError, ValueError, StopIteration, IndexError):
+        return None
+
+
+def _recorded_start_epoch(state: dict[str, Any]) -> float | None:
+    raw = state.get("started_at")
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(str(raw)).timestamp()
+    except ValueError:
+        return None
+
+
 def _pid_owns_runner(
     pid: int, state: dict[str, Any] | None = None
 ) -> bool | None:
-    """True/False when the pid is (not) an AIMiner manager; None if unknown.
+    """True/False when the pid is (not) our runner; None when unknown.
 
-    state.json keeps the pid after an unclean death, and the OS may then
-    recycle it. Signalling an unverified pid group could kill an unrelated
-    service, so ownership is checked before anything is sent.
+    state.json keeps the pid after an unclean death and the OS may recycle
+    it. Signalling an unverified pid group could kill an unrelated service,
+    so ownership is checked before anything is sent. `None` means "cannot
+    tell" — callers must not signal in that case.
     """
     cmdline = _pid_cmdline(pid)
     if cmdline is None:
         return None
-    if "aiminer.manager" in cmdline or "manager.py" in cmdline:
+    state = state or {}
+    if any(marker in cmdline for marker in _RUNNER_MARKERS):
         return True
-    run_id = str((state or {}).get("run_id") or "")
+    run_id = str(state.get("run_id") or "")
     if run_id and run_id in cmdline:
         return True
-    if "hermes" in cmdline:
-        return True
-    return False
+    # Custom AIMINER_HERMES_COMMAND: compare the recorded argv head, so a
+    # wrapper script (e.g. `bash run_hermes.sh`) still matches.
+    recorded = state.get("command")
+    if isinstance(recorded, (list, tuple)):
+        head = [str(part) for part in recorded[:3] if str(part)]
+        if head and all(part in cmdline for part in head):
+            return True
+    # Positive evidence of PID reuse: the process started after our child.
+    started_state = _recorded_start_epoch(state)
+    started_pid = _pid_started_at(pid)
+    if (
+        started_state is not None
+        and started_pid is not None
+        and started_pid > started_state + 120
+    ):
+        return False
+    return None
 
 
 def _active_pid(state: dict[str, Any] | None = None) -> int | None:
@@ -160,6 +217,8 @@ def _active_pid(state: dict[str, Any] | None = None) -> int | None:
         state.pop("pid", None)
         _save_state(state)
         return None
+    # `None` (cannot verify) keeps the pid: starting a duplicate would be
+    # worse, and `stop` will refuse to signal it.
     return pid
 
 
@@ -329,9 +388,10 @@ def stop(*, pause: bool = True, force: bool = False) -> int:
         print(f"stale pid={pid} is not an AIMiner manager; state cleared")
         return 0
     if owns is None:
-        # Cannot inspect the process: never blind-kill.
+        # Cannot verify: never blind-kill, and never pretend it stopped.
         print(
-            f"refusing to stop pid={pid}: cannot verify it belongs to AIMiner",
+            f"refusing to stop pid={pid}: cannot verify it belongs to AIMiner.\n"
+            f"If the run is dead, remove 'pid' from {STATE_PATH} manually.",
             file=sys.stderr,
         )
         return 1

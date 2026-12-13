@@ -14,11 +14,49 @@ def test_pid_ownership_recognises_the_manager(monkeypatch):
 
 
 def test_pid_ownership_rejects_a_recycled_pid(monkeypatch):
+    """A process that started after our child is definitely not ours."""
     monkeypatch.setattr(
         runner, "_pid_cmdline", lambda pid: "/usr/bin/postgres -D /var/lib/pg"
     )
+    monkeypatch.setattr(runner, "_pid_started_at", lambda pid: 2_000_000_000.0)
+    state = {
+        "run_id": "hermes_auto_x",
+        "started_at": "2024-01-01T00:00:00+08:00",
+    }
 
-    assert runner._pid_owns_runner(4242, {"run_id": "hermes_auto_x"}) is False
+    assert runner._pid_owns_runner(4242, state) is False
+
+
+def test_pid_ownership_is_unknown_without_reuse_evidence(monkeypatch):
+    monkeypatch.setattr(
+        runner, "_pid_cmdline", lambda pid: "/usr/bin/postgres -D /var/lib/pg"
+    )
+    monkeypatch.setattr(runner, "_pid_started_at", lambda pid: None)
+
+    assert runner._pid_owns_runner(4242, {}) is None
+
+
+def test_pid_ownership_matches_a_recorded_custom_command(monkeypatch):
+    """Custom AIMINER_HERMES_COMMAND wrappers must still be recognised."""
+    monkeypatch.setattr(
+        runner,
+        "_pid_cmdline",
+        lambda pid: "bash nightly.sh --iterations 3",
+    )
+    state = {"command": ["bash", "nightly.sh", "--iterations", "3"]}
+
+    assert runner._pid_owns_runner(4242, state) is True
+
+
+def test_pid_started_at_reads_proc_for_the_current_process():
+    import os
+    import time
+
+    started = runner._pid_started_at(os.getpid())
+    if started is None:
+        return  # non-Linux: /proc is unavailable, nothing to verify
+
+    assert abs(time.time() - started) < 3600
 
 
 def test_pid_ownership_is_unknown_when_proc_is_unreadable(monkeypatch):
