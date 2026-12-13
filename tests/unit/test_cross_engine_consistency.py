@@ -71,6 +71,11 @@ TEST_EXPRESSIONS = [
     # Weighted / counting operators must agree numerically across engines.
     "WMA($close, 5)",
     "Count($volume, 5)",
+    # Optional-argument shapes must be accepted by both engines.
+    "GroupNeutral($close, 'sector')",
+    "Percentile($close, 80)",
+    "Rank($close, 5)",
+    "CSZScore($close, 20)",
     # Cross-sectional operators
     "Rank($close)",
     "CSRank($close)",

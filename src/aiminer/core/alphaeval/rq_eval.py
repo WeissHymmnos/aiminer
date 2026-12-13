@@ -588,7 +588,8 @@ class RiceQuantEval:
             return value
 
         # Define local helper functions for the eval engine
-        def Rank(df):
+        def Rank(df, n=None):
+            # `n` is reserved for API compatibility with the polars engine.
             df = _ensure_df(df)
             return df.rank(axis=1, pct=True)
 
@@ -737,7 +738,8 @@ class RiceQuantEval:
                 axis=0 if isinstance(lower, pd.Series) else None,
             )
 
-        def CSZScore(df):
+        def CSZScore(df, n=None):
+            # `n` is reserved for API compatibility with the polars engine.
             df = _ensure_df(df)
             return df.sub(df.mean(axis=1), axis=0).div(
                 df.std(axis=1).replace(0, 1), axis=0
@@ -1692,7 +1694,9 @@ class RiceQuantEval:
                 "Ts_Max": lambda df, n: df.rolling(max(1, _get_n(n))).max(),
                 "Ts_Min": lambda df, n: df.rolling(max(1, _get_n(n))).min(),
                 "Percentile": lambda df, p=50: df.rank(axis=1, pct=True),
-                "GroupNeutral": lambda df: df.sub(df.mean(axis=1), axis=0),
+                "GroupNeutral": lambda df, group="sector": df.sub(
+                    df.mean(axis=1), axis=0
+                ),
                 "Scale": lambda df, a=1: (
                     df.div(df.abs().sum(axis=1), axis=0) * a
                 ),

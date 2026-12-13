@@ -374,12 +374,15 @@ def Winsorize(x, pct=0.05):
     return x.clip(lower, upper)
 
 
-def GroupNeutral(x):
-    # Neutralize against market (cross-sectional mean)
+def GroupNeutral(x, group="sector"):
+    # Neutralize against market (cross-sectional mean). `group` is accepted
+    # for pandas-engine parity (both ignore it) so a validated 2-arg call does
+    # not raise TypeError on one engine only.
     return x - x.mean().over("datetime")
 
 
-def Percentile(x):
+def Percentile(x, p=50):
+    # `p` is reserved for API compatibility with the pandas engine.
     return (x.rank() / x.count()).over("datetime")
 
 

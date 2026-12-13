@@ -108,6 +108,8 @@
 | P2 | 组合 risk_parity 回退后仍标 `method=risk_parity` | 持久化权重方法误标 | ✅ 已修 |
 | P2 | embeddings 的 base URL 在 import 时冻结；wiki bootstrap 全失败仍报成功 | 配置失效、误导性成功日志 | ✅ 已修 |
 | P2 | holdout 数值索引被转成 1970 日期、tz-aware 索引比较 TypeError | 分段静默为空 / 抛错 | ✅ 已修（告警返回空 + 去 tz） |
+| P2 | `GroupNeutral`/`Percentile`/`Rank`/`CSZScore` 可选参数在两引擎间不一致 | 通过校验的表达式只在其中一个引擎 `TypeError` | ✅ 已修 + 签名 parity 测试 + 跨引擎数值用例 |
+| P2 | 策略参数清洗静默丢弃嵌套/非数值项 | 策略悄悄回退默认值 | ✅ 已修（记录被丢弃的键） |
 
 **本轮未改（明确记录）**：RAG “count()>0 即视为完整”的初始化标记（需真实 Chroma 往返验证）；期货 roll 双边成本模型；`futures_super` 的筛选窗内计分；`agent_checkpoint` 的 simulated 恢复门控；`model_tag` 未含 `api_base`；wiki lint 报告非原子写；`TemplateRenderer` 路径拼接待接入时收紧。
 

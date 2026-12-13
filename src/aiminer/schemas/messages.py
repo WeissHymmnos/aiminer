@@ -1,6 +1,7 @@
 import math
 from typing import Any, Dict
 
+from loguru import logger
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -116,13 +117,25 @@ class StrategyCandidateOutput(BaseModel):
         if value is None:
             return {}
         if isinstance(value, dict):
-            return {
-                key: item
-                for key, item in value.items()
-                if item is not None
-                and not isinstance(item, (dict, list, tuple, set))
-                and _is_numeric_dict_value(item)
-            }
+            kept: Dict[Any, Any] = {}
+            dropped = []
+            for key, item in value.items():
+                if (
+                    item is not None
+                    and not isinstance(item, (dict, list, tuple, set))
+                    and _is_numeric_dict_value(item)
+                ):
+                    kept[key] = item
+                else:
+                    dropped.append(str(key))
+            if dropped:
+                # Silently dropping e.g. {"top_n": {"value": 20}} made the
+                # strategy fall back to defaults with no trace.
+                logger.debug(
+                    "Dropped non-numeric strategy parameter(s): "
+                    + ", ".join(sorted(dropped))
+                )
+            return kept
         return value
 
 
